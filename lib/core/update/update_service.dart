@@ -17,7 +17,9 @@
 /// 4. **下载**：流式写入外部存储 `updates/`（拿不到就退到临时目录），带进度回调；
 /// 5. **校验**：按 `<apk>.sha256` 附件校验完整包（E-24）；
 /// 6. **安装**：走 Kotlin 侧 MethodChannel `keepsake/update` 的 `installApk`
-///    （`Intent(ACTION_VIEW) + FileProvider`），安装前检查「允许安装未知来源应用」；
+///    （v0.4.51：`PackageInstaller` 会话 + 启动 PendingIntent，装完自动回到 App；
+///    会话不可用时退回 `Intent(ACTION_VIEW) + FileProvider`），安装前检查
+///    「允许安装未知来源应用」；
 ///    被厂商安全策略拦住时按 `Build.MANUFACTURER` 给中文引导（H4）。
 ///
 /// ## 慢在哪（2026-11 实测，决定下面这些设计）
