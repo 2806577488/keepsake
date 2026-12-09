@@ -52,6 +52,20 @@ const Set<String> _notNames = <String>{
   '情况', '问题', '时候', '样子', '地方', '东西', '病历', '处方', '复诊', '随访',
 };
 
+/// 量词 / 代词 / 虚词 / 通用称呼：**一律不许当对象名**
+/// （对齐 dsh-brain v2.3.1 的 `BAD_NAMES`；`这位大姐`/`一个阿姨`/`项目一起做` 就靠它拦掉）。
+const Set<String> _badNames = <String>{
+  '一个', '一位', '这位', '那位', '各位', '每个', '某个', '一起', '一些', '这些', '那些',
+  '我们', '你们', '他们', '她们', '它们', '这个', '那个', '这里', '那里', '现在', '今天',
+  '明天', '昨天', '时候', '问题', '情况', '东西', '地方', '样子', '不是', '没有', '什么',
+  '怎么', '为何', '因为', '所以', '但是', '如果', '已经', '还是', '就是', '可以', '应该',
+  '需要', '觉得', '知道', '看到', '听到', '上次', '下次', '这次', '那次', '朋友', '大夫',
+  '医生', '护士', '老师', '阿姨', '叔叔', '大姐', '大哥', '对方', '自己', '别人',
+};
+
+/// 首字是数量/指示字的候选一律丢弃（`一个`/`这位`/`多少`…）。
+const String _quantityHeadChars = '一二三四五六七八九十几每各某这那上下多少';
+
 /// 名字里不该出现的常用字（动词/代词/虚词）。
 const String _stopNameChars =
     '的了在是我你他她它们这那今明昨上下上来去说问讲要会能想把被给和与就都也很还不没个之其所以因为但如果已经过着到从对为以时候情况问题复诊随访';
@@ -97,6 +111,23 @@ bool _isCleanName(String candidate) {
   return !_notNames.contains(candidate);
 }
 
+/// 候选名是否可接受（对齐 dsh-brain v2.3.1 的 `isAcceptableName`）。
+///
+/// 规则：长度 2..12；不是停用词/量词/代词；不含常用虚词字；首字不是数量/指示字；
+/// 不是纯数字。**不在这里强制姓氏**——项目/宠物名字本来就不带姓；人名的姓氏要求
+/// 由 `pickEntityName` 和身份前缀/敬称两条规则分别加。
+bool isAcceptableName(String name, {String kind = 'person'}) {
+  final value = name.trim();
+  if (value.length < 2 || value.length > _maxNameChars) return false;
+  if (_notNames.contains(value) || _badNames.contains(value)) return false;
+  if (RegExp(r'^[\d.]+$').hasMatch(value)) return false;
+  if (_quantityHeadChars.contains(value[0])) return false;
+  for (final char in value.split('')) {
+    if (_stopNameChars.contains(char)) return false;
+  }
+  return true;
+}
+
 /// 从一段连续字符里挑一个像名字的片段。
 ///
 /// 中文没分隔符，`患者张三主诉咳嗽` 取 3 字会变成「张三主」；所以**优先 2 字**
@@ -126,8 +157,8 @@ String pickEntityName(String raw, {bool requireSurname = true}) {
       final candidate = text.substring(0, 2);
       if (_isCleanName(candidate)) return candidate;
     }
-    // 4) 单字兜底（如「患者王…」）
-    return _isCleanName(text[0]) ? text[0] : '';
+    // 4) 不再做单字兜底：`病人好多了` 会把「好」当患者名，宁可抽不出。
+    return '';
   }
 
   // 项目/宠物：2 字优先，其次 3 字，再退单字。
@@ -137,7 +168,8 @@ String pickEntityName(String raw, {bool requireSurname = true}) {
       if (_isCleanName(candidate)) return candidate;
     }
   }
-  return _isCleanName(text[0]) ? text[0] : '';
+  // 项目/宠物也不取单字（`项目一起做` 会被截成「一」这类量词）。
+  return '';
 }
 
 /// 一个候选对象（抽取结果）。
@@ -161,9 +193,8 @@ List<EntityCandidate> extractEntityCandidates(String text) {
 
   void add(String kind, String name) {
     final clean = name.replaceAll(RegExp(r'\s+'), '').trim();
-    if (clean.isEmpty || clean.length > _maxNameChars) return;
-    if (_notNames.contains(clean)) return;
-    if (RegExp(r'^[\d.]+$').hasMatch(clean)) return;
+    // 统一白名单：长度/停用词/量词代词/虚词字/数量指示字，一关不过就不建号。
+    if (!isAcceptableName(clean, kind: kind)) return;
     final key = '$kind:$clean';
     found.putIfAbsent(key, () => EntityCandidate(kind: kind, name: clean));
   }
@@ -192,6 +223,9 @@ List<EntityCandidate> extractEntityCandidates(String text) {
     // 否则会被抽成「户王」「客户王」这种假名字。
     if (prefixChars.contains(candidate[0])) continue;
     if (start > 0 && prefixChars.contains(source[start - 1])) continue;
+    // 人名必须以常见姓氏开头（`这位大姐` 不能被抽成「这位」），并且过统一白名单。
+    if (!_surnames.contains(candidate[0])) continue;
+    if (!isAcceptableName(candidate)) continue;
     add('person', candidate);
   }
 
@@ -216,6 +250,8 @@ String kindLabelOf(String kind) {
       return '项目';
     case 'pet':
       return '宠物';
+    case 'person':
+      return '人物';
     default:
       return '对象';
   }
@@ -264,7 +300,17 @@ String _shortDate(String? at) {
   return '${at.substring(5, 10)} ';
 }
 
+/// 结构化要点里属于「通用/内部」的 kind 不显示标签（这些不是字段）。
+const Set<String> _genericFactKinds = <String>{'备注', 'note', 'mention', '其他', '其它', ''};
+
+String _factLabelOf(String kind) => _genericFactKinds.contains(kind.trim()) ? '' : kind.trim();
+
 /// 渲染「当前对象」注入段（纯函数）。
+///
+/// v0.4.53 对齐 dsh-brain v2.3.1：
+///   - 结构化要点带类型标签（`- [主诉] 11-26 咳嗽三天`），通用 kind 不显示标签；
+///   - 既没有要点也没有轮次的对象**整块跳过**（不再输出空的【当前对象】）；
+///   - 超预算按**整行**裁剪，不再字符级切半句。
 String renderEntitySection(
   List<EntityProfileView> profiles, {
   int maxChars = 400,
@@ -274,13 +320,22 @@ String renderEntitySection(
   if (profiles.isEmpty) return '';
   final lines = <String>[];
   for (final profile in profiles.take(3)) {
-    lines.add('【当前对象 · ${profile.name}（${profile.kindLabel}）】');
+    final factLines = <String>[];
     for (final fact in profile.facts.take(6)) {
-      lines.add('- ${_shortDate(fact.at)}${flattenText(fact.text, maxChars: 80)}');
+      final kindLabel = _factLabelOf(fact.kind);
+      final prefix = kindLabel.isEmpty ? '' : '[$kindLabel] ';
+      factLines.add(
+        '- $prefix${_shortDate(fact.at)}${flattenText(fact.text, maxChars: 80)}',
+      );
     }
-    for (final turn in profile.turns.take(turnLimit)) {
-      lines.add('- ${_shortDate(turn.at)}聊到：${flattenText(turn.text, maxChars: 70)}');
-    }
+    final turnLines = <String>[
+      for (final turn in profile.turns.take(turnLimit))
+        '- ${_shortDate(turn.at)}聊到：${flattenText(turn.text, maxChars: 70)}',
+    ];
+    if (factLines.isEmpty && turnLines.isEmpty) continue;
+    lines.add('【当前对象 · ${profile.name}（${profile.kindLabel}）】');
+    lines.addAll(factLines);
+    lines.addAll(turnLines);
     lines.add('');
   }
   if (related.isNotEmpty) {
@@ -292,7 +347,12 @@ String renderEntitySection(
   }
   final text = lines.join('\n').trim();
   if (text.length <= maxChars) return text;
-  return '${text.substring(0, maxChars - 1)}…';
+  // 按整行裁：宁可少一行，也不把一句话切一半。
+  final rows = text.split('\n');
+  while (rows.isNotEmpty && rows.join('\n').trim().length > maxChars) {
+    rows.removeLast();
+  }
+  return rows.join('\n').trim();
 }
 
 // ---------------------------------------------------------------------------

@@ -64,9 +64,19 @@ void main() {
 
     final view = await store.profile(characterId: 'c1', entityId: entity.id);
     expect(view, isNotNull);
-    expect(view!.facts.isNotEmpty, true);
+    // v0.4.53：不再把整句用户原话写成实体要点（facts 只来自结构化抽取）。
+    expect(view!.facts, isEmpty);
     expect(view.turns.length, 1);
     expect(view.turns.first.text.contains('咳嗽三天'), true);
+  });
+
+  test('ingestMessages 不把整句原话写成要点', () async {
+    await ingest('m1', '患者张三，咳嗽三天，夜间加重');
+    final entity = await store.findByName('c1', '张三');
+    final facts = await (db.select(db.entityFacts)
+          ..where((t) => t.entityId.equals(entity!.id)))
+        .get();
+    expect(facts, isEmpty);
   });
 
   test('只提到名字的既有对象也会被挂上（接着上次说）', () async {
@@ -134,6 +144,31 @@ void main() {
       text: '他今天怎么样？',
     );
     expect(orphan.profiles, isEmpty);
+  });
+
+  test('resolveForTurn：没点名又没指代词 → 不继承焦点', () async {
+    await ingest('m1', '患者张三，咳嗽三天');
+    // 先让 s-r2 记住焦点（点名一次）
+    await store.resolveForTurn(
+      characterId: 'c1',
+      sessionId: 's-r2',
+      text: '张三今天复诊',
+    );
+    // 换话题、不用指代词：不能把上一个患者的档案当【当前对象】
+    final unrelated = await store.resolveForTurn(
+      characterId: 'c1',
+      sessionId: 's-r2',
+      text: '今天天气不错，出去走走',
+    );
+    expect(unrelated.profiles, isEmpty);
+    expect(unrelated.viaFocus, false);
+  });
+
+  test('resolveMentions：虚词实体不再命中任何句子', () async {
+    // 故意写一个历史脏数据（老版本抽出来的「这位」），新逻辑应忽略它。
+    await store.upsert(characterId: 'c1', kind: 'person', name: '这位');
+    final hits = await store.resolveMentions('c1', '这位大姐说她头疼');
+    expect(hits, isEmpty);
   });
 
   test('结构化字段写回（睡眠期巩固）', () async {
