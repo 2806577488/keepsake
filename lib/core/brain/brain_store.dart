@@ -59,11 +59,22 @@ class BrainStore {
   // facts
   // -------------------------------------------------------------------------
 
-  Future<List<MemoryFact>> factsOf(String side, {required String characterId}) async {
-    final rows = await (db.select(db.memoryFacts)
-          ..where(
-            (t) => t.side.equals(side) & t.characterId.equals(characterId),
-          )
+  /// 一侧事实（默认全部；可给 `scopeKind/scopeId` 只看某个作用域）。
+  Future<List<MemoryFact>> factsOf(
+    String side, {
+    required String characterId,
+    String? scopeKind,
+    String? scopeId,
+  }) async {
+    final query = db.select(db.memoryFacts)
+      ..where((t) => t.side.equals(side) & t.characterId.equals(characterId));
+    final kind = (scopeKind ?? '').trim();
+    if (kind.isNotEmpty) {
+      query.where((t) => t.scopeKind.equals(kind));
+      final id = (scopeId ?? '').trim();
+      if (id.isNotEmpty) query.where((t) => t.scopeId.equals(id));
+    }
+    final rows = await (query
           ..orderBy(<OrderingTerm Function(MemoryFacts)>[
             (t) => OrderingTerm(expression: t.weight, mode: OrderingMode.desc),
             (t) => OrderingTerm(
@@ -82,6 +93,77 @@ class BrainStore {
     return rows.map(_factOf).toList(growable: false);
   }
 
+  /// 注入用：按当前上下文筛出**可见**事实（v2.3.2，fail-closed），再按相关度挑。
+  ///
+  /// - `global` 处处可见；
+  /// - `session` 只在 `sessionId` 相同时可见；
+  /// - `character` 只在 `characterId` 相同时可见；
+  /// - `entity` 只在本轮【当前对象】`entityIds` 里时可见；
+  /// - 拿不到会话/角色/焦点 → 对应作用域不可见（宁可少注入，不跨对象硬塞）；
+  /// - `filterEnabled: false` 退回 v2.3.1 的"全池"行为（排障/滚动升级用）。
+  Future<List<MemoryFact>> factsForPrompt(
+    String side, {
+    required String characterId,
+    String query = '',
+    int limit = kRecallFactLimit,
+    String? sessionId,
+    List<String> entityIds = const <String>[],
+    bool filterEnabled = true,
+  }) async {
+    if (limit <= 0) return const <MemoryFact>[];
+    final pool = await factsOf(side, characterId: characterId);
+    final visible = filterEnabled
+        ? pool
+            .where(
+              (fact) => fact.visibleIn(
+                sessionId: sessionId,
+                characterId: characterId,
+                entityIds: entityIds,
+              ),
+            )
+            .toList(growable: false)
+        : pool;
+    if (visible.isEmpty) return const <MemoryFact>[];
+    return selectFacts(visible, query, limit: limit);
+  }
+
+  /// 手工 / 显式写入一条事实（默认 `global`，可指定 session/entity/character）。
+  ///
+  /// @returns 实际写入/合并的条数（0 = 空文本被忽略）。
+  Future<int> upsertFact({
+    required String characterId,
+    required String side,
+    required String text,
+    String kind = 'other',
+    double weight = 0.5,
+    String scopeKind = 'global',
+    String scopeId = '',
+    String? sourceSession,
+  }) =>
+      mergeFacts(
+        side,
+        <FactCandidate>[
+          FactCandidate(
+            text: text,
+            kind: kind,
+            weight: weight,
+            scopeKind: scopeKind,
+            scopeId: scopeId,
+            sourceSession: sourceSession,
+          ),
+        ],
+        characterId: characterId,
+      );
+
+  /// 某个角色卡是否已经有人格倾向行（导入整理在"记忆关闭"时用它做幂等）。
+  Future<bool> hasPersonaTraits(String characterId) async {
+    final row = await (db.select(db.personaTraitRows)
+          ..where((t) => t.characterId.equals(characterId))
+          ..limit(1))
+        .getSingleOrNull();
+    return row != null;
+  }
+
   MemoryFact _factOf(MemoryFactRow row) => MemoryFact(
         id: row.id,
         side: row.side,
@@ -91,17 +173,29 @@ class BrainStore {
         updatedAt: row.updatedAt,
         lastUsedAt: row.lastUsedAt,
         useCount: row.useCount,
+        scopeKind: row.scopeKind,
+        scopeId: row.scopeId,
+        sourceSession: row.sourceSession,
       );
 
-  /// 并入一批候选事实：相似度 ≥0.8 视为同一条（权重微增），否则新增；
+  /// 并入一批候选事实：**同一作用域内**相似度 ≥0.8 视为同一条（权重微增），否则新增；
   /// 每侧超过 [kMaxFactsPerSide] 时按「权重 × 新近度」淘汰最弱的一条。
   ///
-  /// 返回实际新增 + 合并的条数。
+  /// v2.3.2 作用域归因（对齐 dsh-brain `applyFacts`）：
+  /// - 候选自带 `scopeKind/scopeId` 时按它写（LLM 补充/手工写入）；
+  /// - 否则长期画像类（[kGlobalFactKinds]）→ `global`；
+  /// - 其余（`event` / `other`）→ `session`（来源 = 候选的 `sourceSession` 或本次 [sessionId]）；
+  /// - 没有会话 id → 一律 `global`（宁可全局可见，也不静默丢事实）。
+  ///
+  /// 合并只在同一 `(scopeKind, scopeId)` 内发生：同一句话在"某会话"和"某对象"下各存一条。
+  ///
+  /// @returns 实际新增 + 合并的条数。
   Future<int> mergeFacts(
     String side,
     List<FactCandidate> incoming, {
     required String characterId,
     DateTime? now,
+    String sessionId = '',
   }) async {
     if (incoming.isEmpty) return 0;
     final at = now ?? DateTime.now();
@@ -109,11 +203,38 @@ class BrainStore {
       await factsOf(side, characterId: characterId),
     );
     var changed = 0;
+
+    ({String scopeKind, String scopeId, String? sourceSession}) scopeOf(
+      FactCandidate item,
+    ) {
+      final explicitKind = (item.scopeKind ?? '').trim();
+      if (explicitKind.isNotEmpty) {
+        final normalized = normalizeFactScope(explicitKind, item.scopeId);
+        final source = (item.sourceSession ?? '').trim();
+        return (
+          scopeKind: normalized.scopeKind,
+          scopeId: normalized.scopeId,
+          sourceSession: source.isEmpty ? null : source,
+        );
+      }
+      final source = (item.sourceSession ?? sessionId).trim();
+      final global =
+          source.isEmpty || kGlobalFactKinds.contains(item.kind.trim());
+      return (
+        scopeKind: global ? 'global' : 'session',
+        scopeId: global ? '' : source,
+        sourceSession: source.isEmpty ? null : source,
+      );
+    }
+
     for (final item in incoming) {
       final text = trimFactText(item.text);
       if (text.isEmpty) continue;
+      final scope = scopeOf(item);
+      final scopeKey = factScopeKey(scope.scopeKind, scope.scopeId);
       MemoryFact? match;
       for (final fact in existing) {
+        if (fact.scopeKey != scopeKey) continue;
         if (textSimilarity(fact.text, text) >= 0.8) {
           match = fact;
           break;
@@ -132,6 +253,9 @@ class BrainStore {
           updatedAt: at,
           lastUsedAt: match.lastUsedAt,
           useCount: match.useCount,
+          scopeKind: match.scopeKind,
+          scopeId: match.scopeId,
+          sourceSession: match.sourceSession ?? scope.sourceSession,
         );
         existing[index] = updated;
         await (db.update(db.memoryFacts)..where((t) => t.id.equals(match!.id)))
@@ -152,6 +276,9 @@ class BrainStore {
         weight: clamp01(item.weight),
         createdAt: at,
         updatedAt: at,
+        scopeKind: scope.scopeKind,
+        scopeId: scope.scopeId,
+        sourceSession: scope.sourceSession,
       );
       await db.into(db.memoryFacts).insert(
             MemoryFactsCompanion.insert(
@@ -162,6 +289,9 @@ class BrainStore {
               weight: Value(fact.weight),
               createdAt: Value(at),
               updatedAt: Value(at),
+              scopeKind: Value(fact.scopeKind),
+              scopeId: Value(fact.scopeId),
+              sourceSession: Value(fact.sourceSession),
             ),
           );
       existing.add(fact);

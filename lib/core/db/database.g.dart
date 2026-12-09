@@ -3610,6 +3610,41 @@ class $MemoryFactsTable extends MemoryFacts
     type: DriftSqlType.string,
     requiredDuringInsert: true,
   );
+  static const VerificationMeta _scopeKindMeta = const VerificationMeta(
+    'scopeKind',
+  );
+  @override
+  late final GeneratedColumn<String> scopeKind = GeneratedColumn<String>(
+    'scope_kind',
+    aliasedName,
+    false,
+    type: DriftSqlType.string,
+    requiredDuringInsert: false,
+    defaultValue: const Constant('global'),
+  );
+  static const VerificationMeta _scopeIdMeta = const VerificationMeta(
+    'scopeId',
+  );
+  @override
+  late final GeneratedColumn<String> scopeId = GeneratedColumn<String>(
+    'scope_id',
+    aliasedName,
+    false,
+    type: DriftSqlType.string,
+    requiredDuringInsert: false,
+    defaultValue: const Constant(''),
+  );
+  static const VerificationMeta _sourceSessionMeta = const VerificationMeta(
+    'sourceSession',
+  );
+  @override
+  late final GeneratedColumn<String> sourceSession = GeneratedColumn<String>(
+    'source_session',
+    aliasedName,
+    true,
+    type: DriftSqlType.string,
+    requiredDuringInsert: false,
+  );
   static const VerificationMeta _factTextMeta = const VerificationMeta(
     'factText',
   );
@@ -3684,6 +3719,9 @@ class $MemoryFactsTable extends MemoryFacts
     id,
     characterId,
     side,
+    scopeKind,
+    scopeId,
+    sourceSession,
     factText,
     weight,
     createdAt,
@@ -3724,6 +3762,27 @@ class $MemoryFactsTable extends MemoryFacts
       );
     } else if (isInserting) {
       context.missing(_sideMeta);
+    }
+    if (data.containsKey('scope_kind')) {
+      context.handle(
+        _scopeKindMeta,
+        scopeKind.isAcceptableOrUnknown(data['scope_kind']!, _scopeKindMeta),
+      );
+    }
+    if (data.containsKey('scope_id')) {
+      context.handle(
+        _scopeIdMeta,
+        scopeId.isAcceptableOrUnknown(data['scope_id']!, _scopeIdMeta),
+      );
+    }
+    if (data.containsKey('source_session')) {
+      context.handle(
+        _sourceSessionMeta,
+        sourceSession.isAcceptableOrUnknown(
+          data['source_session']!,
+          _sourceSessionMeta,
+        ),
+      );
     }
     if (data.containsKey('fact_text')) {
       context.handle(
@@ -3785,6 +3844,18 @@ class $MemoryFactsTable extends MemoryFacts
         DriftSqlType.string,
         data['${effectivePrefix}side'],
       )!,
+      scopeKind: attachedDatabase.typeMapping.read(
+        DriftSqlType.string,
+        data['${effectivePrefix}scope_kind'],
+      )!,
+      scopeId: attachedDatabase.typeMapping.read(
+        DriftSqlType.string,
+        data['${effectivePrefix}scope_id'],
+      )!,
+      sourceSession: attachedDatabase.typeMapping.read(
+        DriftSqlType.string,
+        data['${effectivePrefix}source_session'],
+      ),
       factText: attachedDatabase.typeMapping.read(
         DriftSqlType.string,
         data['${effectivePrefix}fact_text'],
@@ -3827,6 +3898,20 @@ class MemoryFactRow extends DataClass implements Insertable<MemoryFactRow> {
   /// `user`（关于用户）/ `self`（关于助手自己）。
   final String side;
 
+  /// v2.3.2 事实作用域：`global` / `session` / `entity` / `character`。
+  ///
+  /// - `global`：长期画像（名字/偏好/约定…），任何会话都可见；
+  /// - `session`：这场对话里发生的事（event/other），只有来源会话可见；
+  /// - `entity`：挂在某个对象上的事实（预留，当前只有 `entity_facts` 在写）；
+  /// - `character`：多角色隔离（App 另有一层 `character_id` 列）。
+  final String scopeKind;
+
+  /// 作用域 id：会话 id / 实体 id / characterId；`global` 为空串。
+  final String scopeId;
+
+  /// 写入时的来源会话（只做溯源，**不参与可见性判断**）。
+  final String? sourceSession;
+
   /// 事实文本（`≤60 字`，已归一化掉引号/多余空白）。
   ///
   /// 列名必须是 `fact_text`：getter 叫 `text` 会和 drift 的 `Table.text()` 撞名，
@@ -3845,6 +3930,9 @@ class MemoryFactRow extends DataClass implements Insertable<MemoryFactRow> {
     required this.id,
     required this.characterId,
     required this.side,
+    required this.scopeKind,
+    required this.scopeId,
+    this.sourceSession,
     required this.factText,
     required this.weight,
     required this.createdAt,
@@ -3858,6 +3946,11 @@ class MemoryFactRow extends DataClass implements Insertable<MemoryFactRow> {
     map['id'] = Variable<String>(id);
     map['character_id'] = Variable<String>(characterId);
     map['side'] = Variable<String>(side);
+    map['scope_kind'] = Variable<String>(scopeKind);
+    map['scope_id'] = Variable<String>(scopeId);
+    if (!nullToAbsent || sourceSession != null) {
+      map['source_session'] = Variable<String>(sourceSession);
+    }
     map['fact_text'] = Variable<String>(factText);
     map['weight'] = Variable<double>(weight);
     map['created_at'] = Variable<DateTime>(createdAt);
@@ -3874,6 +3967,11 @@ class MemoryFactRow extends DataClass implements Insertable<MemoryFactRow> {
       id: Value(id),
       characterId: Value(characterId),
       side: Value(side),
+      scopeKind: Value(scopeKind),
+      scopeId: Value(scopeId),
+      sourceSession: sourceSession == null && nullToAbsent
+          ? const Value.absent()
+          : Value(sourceSession),
       factText: Value(factText),
       weight: Value(weight),
       createdAt: Value(createdAt),
@@ -3894,6 +3992,9 @@ class MemoryFactRow extends DataClass implements Insertable<MemoryFactRow> {
       id: serializer.fromJson<String>(json['id']),
       characterId: serializer.fromJson<String>(json['characterId']),
       side: serializer.fromJson<String>(json['side']),
+      scopeKind: serializer.fromJson<String>(json['scopeKind']),
+      scopeId: serializer.fromJson<String>(json['scopeId']),
+      sourceSession: serializer.fromJson<String?>(json['sourceSession']),
       factText: serializer.fromJson<String>(json['factText']),
       weight: serializer.fromJson<double>(json['weight']),
       createdAt: serializer.fromJson<DateTime>(json['createdAt']),
@@ -3909,6 +4010,9 @@ class MemoryFactRow extends DataClass implements Insertable<MemoryFactRow> {
       'id': serializer.toJson<String>(id),
       'characterId': serializer.toJson<String>(characterId),
       'side': serializer.toJson<String>(side),
+      'scopeKind': serializer.toJson<String>(scopeKind),
+      'scopeId': serializer.toJson<String>(scopeId),
+      'sourceSession': serializer.toJson<String?>(sourceSession),
       'factText': serializer.toJson<String>(factText),
       'weight': serializer.toJson<double>(weight),
       'createdAt': serializer.toJson<DateTime>(createdAt),
@@ -3922,6 +4026,9 @@ class MemoryFactRow extends DataClass implements Insertable<MemoryFactRow> {
     String? id,
     String? characterId,
     String? side,
+    String? scopeKind,
+    String? scopeId,
+    Value<String?> sourceSession = const Value.absent(),
     String? factText,
     double? weight,
     DateTime? createdAt,
@@ -3932,6 +4039,11 @@ class MemoryFactRow extends DataClass implements Insertable<MemoryFactRow> {
     id: id ?? this.id,
     characterId: characterId ?? this.characterId,
     side: side ?? this.side,
+    scopeKind: scopeKind ?? this.scopeKind,
+    scopeId: scopeId ?? this.scopeId,
+    sourceSession: sourceSession.present
+        ? sourceSession.value
+        : this.sourceSession,
     factText: factText ?? this.factText,
     weight: weight ?? this.weight,
     createdAt: createdAt ?? this.createdAt,
@@ -3946,6 +4058,11 @@ class MemoryFactRow extends DataClass implements Insertable<MemoryFactRow> {
           ? data.characterId.value
           : this.characterId,
       side: data.side.present ? data.side.value : this.side,
+      scopeKind: data.scopeKind.present ? data.scopeKind.value : this.scopeKind,
+      scopeId: data.scopeId.present ? data.scopeId.value : this.scopeId,
+      sourceSession: data.sourceSession.present
+          ? data.sourceSession.value
+          : this.sourceSession,
       factText: data.factText.present ? data.factText.value : this.factText,
       weight: data.weight.present ? data.weight.value : this.weight,
       createdAt: data.createdAt.present ? data.createdAt.value : this.createdAt,
@@ -3963,6 +4080,9 @@ class MemoryFactRow extends DataClass implements Insertable<MemoryFactRow> {
           ..write('id: $id, ')
           ..write('characterId: $characterId, ')
           ..write('side: $side, ')
+          ..write('scopeKind: $scopeKind, ')
+          ..write('scopeId: $scopeId, ')
+          ..write('sourceSession: $sourceSession, ')
           ..write('factText: $factText, ')
           ..write('weight: $weight, ')
           ..write('createdAt: $createdAt, ')
@@ -3978,6 +4098,9 @@ class MemoryFactRow extends DataClass implements Insertable<MemoryFactRow> {
     id,
     characterId,
     side,
+    scopeKind,
+    scopeId,
+    sourceSession,
     factText,
     weight,
     createdAt,
@@ -3992,6 +4115,9 @@ class MemoryFactRow extends DataClass implements Insertable<MemoryFactRow> {
           other.id == this.id &&
           other.characterId == this.characterId &&
           other.side == this.side &&
+          other.scopeKind == this.scopeKind &&
+          other.scopeId == this.scopeId &&
+          other.sourceSession == this.sourceSession &&
           other.factText == this.factText &&
           other.weight == this.weight &&
           other.createdAt == this.createdAt &&
@@ -4004,6 +4130,9 @@ class MemoryFactsCompanion extends UpdateCompanion<MemoryFactRow> {
   final Value<String> id;
   final Value<String> characterId;
   final Value<String> side;
+  final Value<String> scopeKind;
+  final Value<String> scopeId;
+  final Value<String?> sourceSession;
   final Value<String> factText;
   final Value<double> weight;
   final Value<DateTime> createdAt;
@@ -4015,6 +4144,9 @@ class MemoryFactsCompanion extends UpdateCompanion<MemoryFactRow> {
     this.id = const Value.absent(),
     this.characterId = const Value.absent(),
     this.side = const Value.absent(),
+    this.scopeKind = const Value.absent(),
+    this.scopeId = const Value.absent(),
+    this.sourceSession = const Value.absent(),
     this.factText = const Value.absent(),
     this.weight = const Value.absent(),
     this.createdAt = const Value.absent(),
@@ -4027,6 +4159,9 @@ class MemoryFactsCompanion extends UpdateCompanion<MemoryFactRow> {
     required String id,
     this.characterId = const Value.absent(),
     required String side,
+    this.scopeKind = const Value.absent(),
+    this.scopeId = const Value.absent(),
+    this.sourceSession = const Value.absent(),
     this.factText = const Value.absent(),
     this.weight = const Value.absent(),
     this.createdAt = const Value.absent(),
@@ -4040,6 +4175,9 @@ class MemoryFactsCompanion extends UpdateCompanion<MemoryFactRow> {
     Expression<String>? id,
     Expression<String>? characterId,
     Expression<String>? side,
+    Expression<String>? scopeKind,
+    Expression<String>? scopeId,
+    Expression<String>? sourceSession,
     Expression<String>? factText,
     Expression<double>? weight,
     Expression<DateTime>? createdAt,
@@ -4052,6 +4190,9 @@ class MemoryFactsCompanion extends UpdateCompanion<MemoryFactRow> {
       if (id != null) 'id': id,
       if (characterId != null) 'character_id': characterId,
       if (side != null) 'side': side,
+      if (scopeKind != null) 'scope_kind': scopeKind,
+      if (scopeId != null) 'scope_id': scopeId,
+      if (sourceSession != null) 'source_session': sourceSession,
       if (factText != null) 'fact_text': factText,
       if (weight != null) 'weight': weight,
       if (createdAt != null) 'created_at': createdAt,
@@ -4066,6 +4207,9 @@ class MemoryFactsCompanion extends UpdateCompanion<MemoryFactRow> {
     Value<String>? id,
     Value<String>? characterId,
     Value<String>? side,
+    Value<String>? scopeKind,
+    Value<String>? scopeId,
+    Value<String?>? sourceSession,
     Value<String>? factText,
     Value<double>? weight,
     Value<DateTime>? createdAt,
@@ -4078,6 +4222,9 @@ class MemoryFactsCompanion extends UpdateCompanion<MemoryFactRow> {
       id: id ?? this.id,
       characterId: characterId ?? this.characterId,
       side: side ?? this.side,
+      scopeKind: scopeKind ?? this.scopeKind,
+      scopeId: scopeId ?? this.scopeId,
+      sourceSession: sourceSession ?? this.sourceSession,
       factText: factText ?? this.factText,
       weight: weight ?? this.weight,
       createdAt: createdAt ?? this.createdAt,
@@ -4099,6 +4246,15 @@ class MemoryFactsCompanion extends UpdateCompanion<MemoryFactRow> {
     }
     if (side.present) {
       map['side'] = Variable<String>(side.value);
+    }
+    if (scopeKind.present) {
+      map['scope_kind'] = Variable<String>(scopeKind.value);
+    }
+    if (scopeId.present) {
+      map['scope_id'] = Variable<String>(scopeId.value);
+    }
+    if (sourceSession.present) {
+      map['source_session'] = Variable<String>(sourceSession.value);
     }
     if (factText.present) {
       map['fact_text'] = Variable<String>(factText.value);
@@ -4130,6 +4286,9 @@ class MemoryFactsCompanion extends UpdateCompanion<MemoryFactRow> {
           ..write('id: $id, ')
           ..write('characterId: $characterId, ')
           ..write('side: $side, ')
+          ..write('scopeKind: $scopeKind, ')
+          ..write('scopeId: $scopeId, ')
+          ..write('sourceSession: $sourceSession, ')
           ..write('factText: $factText, ')
           ..write('weight: $weight, ')
           ..write('createdAt: $createdAt, ')
@@ -8674,6 +8833,10 @@ abstract class _$AppDatabase extends GeneratedDatabase {
     'memory_facts_scope',
     'CREATE INDEX memory_facts_scope ON memory_facts (character_id, side)',
   );
+  late final Index memoryFactsScopeKind = Index(
+    'memory_facts_scope_kind',
+    'CREATE INDEX memory_facts_scope_kind ON memory_facts (side, scope_kind, scope_id)',
+  );
   late final Index memoryEpisodesScope = Index(
     'memory_episodes_scope',
     'CREATE INDEX memory_episodes_scope ON memory_episodes (character_id, created_at)',
@@ -8733,6 +8896,7 @@ abstract class _$AppDatabase extends GeneratedDatabase {
     attachmentsSession,
     charactersUpdated,
     memoryFactsScope,
+    memoryFactsScopeKind,
     memoryEpisodesScope,
     moodHistoryScope,
     characterVersionsAt,
@@ -10739,6 +10903,9 @@ typedef $$MemoryFactsTableCreateCompanionBuilder =
       required String id,
       Value<String> characterId,
       required String side,
+      Value<String> scopeKind,
+      Value<String> scopeId,
+      Value<String?> sourceSession,
       Value<String> factText,
       Value<double> weight,
       Value<DateTime> createdAt,
@@ -10752,6 +10919,9 @@ typedef $$MemoryFactsTableUpdateCompanionBuilder =
       Value<String> id,
       Value<String> characterId,
       Value<String> side,
+      Value<String> scopeKind,
+      Value<String> scopeId,
+      Value<String?> sourceSession,
       Value<String> factText,
       Value<double> weight,
       Value<DateTime> createdAt,
@@ -10782,6 +10952,21 @@ class $$MemoryFactsTableFilterComposer
 
   ColumnFilters<String> get side => $composableBuilder(
     column: $table.side,
+    builder: (column) => ColumnFilters(column),
+  );
+
+  ColumnFilters<String> get scopeKind => $composableBuilder(
+    column: $table.scopeKind,
+    builder: (column) => ColumnFilters(column),
+  );
+
+  ColumnFilters<String> get scopeId => $composableBuilder(
+    column: $table.scopeId,
+    builder: (column) => ColumnFilters(column),
+  );
+
+  ColumnFilters<String> get sourceSession => $composableBuilder(
+    column: $table.sourceSession,
     builder: (column) => ColumnFilters(column),
   );
 
@@ -10840,6 +11025,21 @@ class $$MemoryFactsTableOrderingComposer
     builder: (column) => ColumnOrderings(column),
   );
 
+  ColumnOrderings<String> get scopeKind => $composableBuilder(
+    column: $table.scopeKind,
+    builder: (column) => ColumnOrderings(column),
+  );
+
+  ColumnOrderings<String> get scopeId => $composableBuilder(
+    column: $table.scopeId,
+    builder: (column) => ColumnOrderings(column),
+  );
+
+  ColumnOrderings<String> get sourceSession => $composableBuilder(
+    column: $table.sourceSession,
+    builder: (column) => ColumnOrderings(column),
+  );
+
   ColumnOrderings<String> get factText => $composableBuilder(
     column: $table.factText,
     builder: (column) => ColumnOrderings(column),
@@ -10890,6 +11090,17 @@ class $$MemoryFactsTableAnnotationComposer
 
   GeneratedColumn<String> get side =>
       $composableBuilder(column: $table.side, builder: (column) => column);
+
+  GeneratedColumn<String> get scopeKind =>
+      $composableBuilder(column: $table.scopeKind, builder: (column) => column);
+
+  GeneratedColumn<String> get scopeId =>
+      $composableBuilder(column: $table.scopeId, builder: (column) => column);
+
+  GeneratedColumn<String> get sourceSession => $composableBuilder(
+    column: $table.sourceSession,
+    builder: (column) => column,
+  );
 
   GeneratedColumn<String> get factText =>
       $composableBuilder(column: $table.factText, builder: (column) => column);
@@ -10946,6 +11157,9 @@ class $$MemoryFactsTableTableManager
                 Value<String> id = const Value.absent(),
                 Value<String> characterId = const Value.absent(),
                 Value<String> side = const Value.absent(),
+                Value<String> scopeKind = const Value.absent(),
+                Value<String> scopeId = const Value.absent(),
+                Value<String?> sourceSession = const Value.absent(),
                 Value<String> factText = const Value.absent(),
                 Value<double> weight = const Value.absent(),
                 Value<DateTime> createdAt = const Value.absent(),
@@ -10957,6 +11171,9 @@ class $$MemoryFactsTableTableManager
                 id: id,
                 characterId: characterId,
                 side: side,
+                scopeKind: scopeKind,
+                scopeId: scopeId,
+                sourceSession: sourceSession,
                 factText: factText,
                 weight: weight,
                 createdAt: createdAt,
@@ -10970,6 +11187,9 @@ class $$MemoryFactsTableTableManager
                 required String id,
                 Value<String> characterId = const Value.absent(),
                 required String side,
+                Value<String> scopeKind = const Value.absent(),
+                Value<String> scopeId = const Value.absent(),
+                Value<String?> sourceSession = const Value.absent(),
                 Value<String> factText = const Value.absent(),
                 Value<double> weight = const Value.absent(),
                 Value<DateTime> createdAt = const Value.absent(),
@@ -10981,6 +11201,9 @@ class $$MemoryFactsTableTableManager
                 id: id,
                 characterId: characterId,
                 side: side,
+                scopeKind: scopeKind,
+                scopeId: scopeId,
+                sourceSession: sourceSession,
                 factText: factText,
                 weight: weight,
                 createdAt: createdAt,

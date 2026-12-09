@@ -477,8 +477,17 @@ class _ImportHistoryTileState extends ConsumerState<ImportHistoryTile> {
       }
       // 卡名收敛（未命名会话/状态句 → 主题名）+ 把整批历史消化进记忆层
       // （事实 / 情节 / 人格 / 情绪）；后台跑，失败静默。
+      //
+      // v0.4.55（对齐审计 §5）：三层全关时**不写任何记忆表**（导入只建卡，不整理）。
+      final settings = ref.read(settingsProvider);
       await service.renameGenericCards();
-      await BrainService(db).consolidateImportedSessions();
+      if (settings.brainAnyEnabled) {
+        await BrainService(db).consolidateImportedSessions(
+          memoryEnabled: settings.memoryEnabled,
+          moodEnabled: settings.moodEnabled,
+          personaEnabled: settings.personaEnabled,
+        );
+      }
     } catch (error) {
       if (mounted) {
         _toast('导入完成，但建角色卡中断了：$error（可去 设置 › 数据维护 补建）');

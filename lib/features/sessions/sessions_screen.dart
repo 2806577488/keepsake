@@ -93,7 +93,14 @@ class _SessionsScreenState extends ConsumerState<SessionsScreen> {
     try {
       final db = ref.read(databaseProvider);
       await CharacterService(db).renameGenericCards();
-      await BrainService(db).consolidateImportedSessions();
+      // v0.4.55（对齐审计 §5）：三层全关时不再后台整理，避免"关了还写表"。
+      final settings = ref.read(settingsProvider);
+      if (!settings.brainAnyEnabled) return;
+      await BrainService(db).consolidateImportedSessions(
+        memoryEnabled: settings.memoryEnabled,
+        moodEnabled: settings.moodEnabled,
+        personaEnabled: settings.personaEnabled,
+      );
     } catch (_) {
       // 整理失败不影响会话列表。
     }

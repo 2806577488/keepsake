@@ -1383,73 +1383,99 @@ class ChatController extends Notifier<ChatUiState> {
       systemContent = '$systemContent\n\n【更早的对话已存入长期记忆，需要时可检索】';
     }
     var injectionText = '';
+    final brainConfig = _brainConfig(settings);
     try {
       // 角色卡：情绪 / 人格 / 记忆只读写当前会话绑定的角色（没有就按需建默认卡）。
-      final character = await CharacterService(ref.read(databaseProvider))
-          .ensureForSession(_sessionId);
-      // v0.4.34：角色卡的人设**真的**进 system prompt。
-      // 它是稳定内容（只在编辑角色卡时变），所以放 system 前缀，不破坏块前缀缓存；
-      // 每轮变化的情绪/召回仍然挂在最后一轮 user（见上面的缓存说明）。
-      final characterSection = characterPromptSection(character.prompt);
-      if (characterSection.isNotEmpty) {
-        systemContent = '$systemContent\n\n$characterSection';
-      }
-      // v0.4.35 角色层：模型写出的「我是谁」（bootstrap 之后才有；稳定内容，放 system）。
-      final definitionSection = characterDefinitionSection(character.definition);
-      if (definitionSection.isNotEmpty) {
-        systemContent = '$systemContent\n\n$definitionSection';
-      }
-      // v0.4.5x（对齐 dsh-brain v2.3.1 §3）：实体段**先渲染、先量长度**，它和人格/召回
-      // 共用 `systemInjectMaxChars` 预算。以前实体段是在 buildInjection 之后才拼上去的、
-      // 完全不吃预算，最坏会超出上限一个实体段的长度。
-      final brainConfig = _brainConfig(settings);
-      var entitySection = '';
-      if (settings.memoryEnabled) {
-        try {
-          final resolution = await BrainEntityStore(ref.read(databaseProvider))
-              .resolveForTurn(
-                characterId: character.id,
-                sessionId: _sessionId,
-                text: _lastUserTextOf(history),
-                // v2.3.3：没有名字时按「症状 + 患者语境」认人（设置可关/可配词表）。
-                caseAnchorEnabled: brainConfig.caseAnchorEnabled,
-                caseSymptomTerms: brainConfig.caseSymptomTerms,
-              );
-          final room = injectionRoom(brainConfig, systemContent.length);
-          if (room > 0) {
-            // 单个实体段仍保留 400 字上限（与原 renderEntitySection 默认一致）。
-            entitySection = renderEntitySection(
-              resolution.profiles,
-              related: resolution.related,
-              maxChars: math.min(400, room),
-            ).trim();
-          }
-        } catch (_) {
-          // 实体层不可用不影响对话
+      //
+      // v0.4.55（对齐审计 §5/§8）：**三层全关时不再建默认卡、也不写
+      // `sessions.character_id`**。已有角色卡的人设/定义仍可注入——只读已有绑定，不创建。
+      final CharacterRow? character = brainConfig.anyEnabled
+          ? await CharacterService(ref.read(databaseProvider))
+              .ensureForSession(_sessionId)
+          : await _existingCharacterForSession();
+      if (character != null) {
+        // v0.4.34：角色卡的人设**真的**进 system prompt。
+        // 它是稳定内容（只在编辑角色卡时变），所以放 system 前缀，不破坏块前缀缓存；
+        // 每轮变化的情绪/召回仍然挂在最后一轮 user（见上面的缓存说明）。
+        final characterSection = characterPromptSection(character.prompt);
+        if (characterSection.isNotEmpty) {
+          systemContent = '$systemContent\n\n$characterSection';
+        }
+        // v0.4.35 角色层：模型写出的「我是谁」（bootstrap 之后才有；稳定内容，放 system）。
+        final definitionSection = characterDefinitionSection(character.definition);
+        if (definitionSection.isNotEmpty) {
+          systemContent = '$systemContent\n\n$definitionSection';
         }
       }
-      final entityCost = entitySection.isEmpty ? 0 : entitySection.length + 2;
-      final injection = await ref
-          .read(brainServiceProvider)
-          .buildInjection(
-            config: brainConfig,
-            characterId: character.id,
-            sessionId: _sessionId,
-            currentInput: _lastUserTextOf(history),
-            recentUserTexts: _recentUserTextsOf(history, 2),
-            recentMessageIds: _recentMessageIdsOf(
-              historyIds,
-              context.messages.length,
-            ),
-            // 实体段也吃预算：把它占的字符加进 base，buildInjection 只拿剩下的。
-            baseSystemChars: systemContent.length + entityCost,
-          );
-      // 最终收口：实体段优先，易变注入按整行裁到剩余预算，保证总注入 <= 上限。
-      injectionText = composeInjection(
-        entitySection: entitySection,
-        variableText: injection.isEmpty ? '' : injection.text,
-        maxChars: injectionRoom(brainConfig, systemContent.length),
-      );
+      if (character != null && brainConfig.anyEnabled) {
+        // v0.4.5x（对齐 dsh-brain v2.3.1 §3）：实体段**先渲染、先量长度**，它和人格/召回
+        // 共用 `systemInjectMaxChars` 预算。以前实体段是在 buildInjection 之后才拼上去的、
+        // 完全不吃预算，最坏会超出上限一个实体段的长度。
+        var entitySection = '';
+        // v2.3.2：本轮【当前对象】的实体 id —— `entity` 作用域的事实只有它命中才可见。
+        var entityIds = const <String>[];
+        if (settings.memoryEnabled) {
+          try {
+            final entityStore = BrainEntityStore(ref.read(databaseProvider));
+            final resolution = await entityStore.resolveForTurn(
+              characterId: character.id,
+              sessionId: _sessionId,
+              text: _lastUserTextOf(history),
+              // v2.3.3：没有名字时按「症状 + 患者语境」认人（设置可关/可配词表）。
+              caseAnchorEnabled: brainConfig.caseAnchorEnabled,
+              caseSymptomTerms: brainConfig.caseSymptomTerms,
+            );
+            if (resolution.profiles.isNotEmpty) {
+              try {
+                final focused = await entityStore.focusEntities(
+                  character.id,
+                  _sessionId,
+                );
+                entityIds = focused
+                    .map((row) => row.id)
+                    .toList(growable: false);
+              } catch (_) {
+                // 拿不到焦点 id 就只按 global/session/character 过滤（fail-closed）。
+              }
+            }
+            final room = injectionRoom(brainConfig, systemContent.length);
+            if (room > 0) {
+              // 单个实体段仍保留 400 字上限（与原 renderEntitySection 默认一致）。
+              entitySection = renderEntitySection(
+                resolution.profiles,
+                related: resolution.related,
+                maxChars: math.min(400, room),
+              ).trim();
+            }
+          } catch (_) {
+            // 实体层不可用不影响对话
+          }
+        }
+        final entityCost = entitySection.isEmpty ? 0 : entitySection.length + 2;
+        final injection = await ref
+            .read(brainServiceProvider)
+            .buildInjection(
+              config: brainConfig,
+              characterId: character.id,
+              sessionId: _sessionId,
+              currentInput: _lastUserTextOf(history),
+              recentUserTexts: _recentUserTextsOf(history, 2),
+              recentMessageIds: _recentMessageIdsOf(
+                historyIds,
+                context.messages.length,
+              ),
+              // 实体段也吃预算：把它占的字符加进 base，buildInjection 只拿剩下的。
+              baseSystemChars: systemContent.length + entityCost,
+              // v2.3.2：当前对象实体 id（entity 作用域事实的可见性）。
+              entityIds: entityIds,
+            );
+        // 最终收口：实体段优先，易变注入按整行裁到剩余预算，保证总注入 <= 上限。
+        injectionText = composeInjection(
+          entitySection: entitySection,
+          variableText: injection.isEmpty ? '' : injection.text,
+          maxChars: injectionRoom(brainConfig, systemContent.length),
+        );
+      }
     } catch (_) {
       // 大脑不可用时不影响对话：用原来的 system prompt。
     }
@@ -1520,7 +1546,22 @@ class ChatController extends Notifier<ChatUiState> {
         // v2.3.3 匿名病例：词表可配（空串 → 内置默认词表）。
         caseAnchorEnabled: settings.caseAnchorEnabled,
         caseSymptomTerms: parseCaseSymptomTerms(settings.caseSymptomTerms),
+        // v2.3.2 事实作用域过滤（默认开；关掉退回全池）。
+        factScopeFilter: settings.factScopeFilter,
       );
+
+  /// 只读当前会话**已有**的角色卡（三层全关时用：不建卡、不写绑定）。
+  Future<CharacterRow?> _existingCharacterForSession() async {
+    try {
+      final db = ref.read(databaseProvider);
+      final session = await db.sessionById(_sessionId);
+      final existingId = (session?.characterId ?? '').trim();
+      if (existingId.isEmpty) return null;
+      return await db.characterById(existingId);
+    } catch (_) {
+      return null;
+    }
+  }
 
   /// 历史里最后一条 user 文本（本轮输入）。
   String _lastUserTextOf(List<ChatTurn> history) {

@@ -292,6 +292,16 @@ class _BrainLayersScreenState extends ConsumerState<BrainLayersScreen> {
                     ),
                     onTap: _editCaseSymptomTerms,
                   ),
+                  _sectionTitle('记忆 · 事实按作用域注入', theme),
+                  SwitchListTile(
+                    secondary: const Icon(Icons.filter_alt_outlined),
+                    title: const Text('事实作用域过滤'),
+                    subtitle: const Text(
+                      '只注入「全局画像 + 本会话 + 当前对象」的事实；关掉退回全池（排障用，别长期关）',
+                    ),
+                    value: brainSettings.factScopeFilter,
+                    onChanged: (value) => _setFactScopeFilter(value),
+                  ),
                   _sectionTitle('规范 · 我是怎么答的', theme),
                   ListTile(
                     leading: const Icon(Icons.policy_outlined),
@@ -320,6 +330,11 @@ class _BrainLayersScreenState extends ConsumerState<BrainLayersScreen> {
 
   Future<void> _setCaseAnchorEnabled(bool enabled) async {
     await ref.read(settingsProvider.notifier).setCaseAnchorEnabled(enabled);
+  }
+
+  /// v0.4.55：事实作用域过滤开关（默认开；关掉退回全池，排障用）。
+  Future<void> _setFactScopeFilter(bool enabled) async {
+    await ref.read(settingsProvider.notifier).setFactScopeFilter(enabled);
   }
 
   /// 词表说明：默认词表 / 自定义词表（末尾有「显示前几个」）。
