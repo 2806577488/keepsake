@@ -243,9 +243,13 @@ String describeLevel(double value, String low, String mid, String high) {
   return mid;
 }
 
-/// 生成注入用的一句话：`当前心情：专注（心情平稳、精力尚可）。`
+/// 生成状态的**值**（不带标签）：`专注（心情平稳、精力尚可）。`
+///
+/// v0.4.5x：下层只返回值，标签由调用方决定。以前这里自带「当前心情：」前缀，
+/// 调用方又套一次 → 注入里出现 `当前心情：当前心情：…` 的双标签。
+/// 另外情绪本身已不再注入 prompt（只在设置页/内部展示），这里只保留纯值。
 String describeMood(MoodState state) {
   final valence = describeLevel(state.valence, '心情偏低落', '心情平稳', '心情不错');
   final energy = describeLevel(state.energy, '精力偏低', '精力尚可', '精力不错');
-  return '当前心情：${state.name}（$valence、$energy）。';
+  return '${state.name}（$valence、$energy）。';
 }

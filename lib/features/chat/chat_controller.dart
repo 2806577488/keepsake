@@ -1399,24 +1399,11 @@ class ChatController extends Notifier<ChatUiState> {
       if (definitionSection.isNotEmpty) {
         systemContent = '$systemContent\n\n$definitionSection';
       }
-      final injection = await ref
-          .read(brainServiceProvider)
-          .buildInjection(
-            config: _brainConfig(settings),
-            characterId: character.id,
-            sessionId: _sessionId,
-            currentInput: _lastUserTextOf(history),
-            recentUserTexts: _recentUserTextsOf(history, 2),
-            recentMessageIds: _recentMessageIdsOf(
-              historyIds,
-              context.messages.length,
-            ),
-            baseSystemChars: systemContent.length,
-          );
-      if (!injection.isEmpty) injectionText = injection.text;
-
-      // v0.4.35 实体层：先解析"这一轮在说谁"（点名 → 槽位兜底 → 相关对象），
-      // 再把它放到注入文本**最前面**（与 dsh-brain 的实体优先一致）。
+      // v0.4.5x（对齐 dsh-brain v2.3.1 §3）：实体段**先渲染、先量长度**，它和人格/召回
+      // 共用 `systemInjectMaxChars` 预算。以前实体段是在 buildInjection 之后才拼上去的、
+      // 完全不吃预算，最坏会超出上限一个实体段的长度。
+      final brainConfig = _brainConfig(settings);
+      var entitySection = '';
       if (settings.memoryEnabled) {
         try {
           final resolution = await BrainEntityStore(ref.read(databaseProvider))
@@ -1425,19 +1412,41 @@ class ChatController extends Notifier<ChatUiState> {
                 sessionId: _sessionId,
                 text: _lastUserTextOf(history),
               );
-          final entitySection = renderEntitySection(
-            resolution.profiles,
-            related: resolution.related,
-          );
-          if (entitySection.isNotEmpty) {
-            injectionText = injectionText.trim().isEmpty
-                ? entitySection
-                : '$entitySection\n\n${injectionText.trim()}';
+          final room = injectionRoom(brainConfig, systemContent.length);
+          if (room > 0) {
+            // 单个实体段仍保留 400 字上限（与原 renderEntitySection 默认一致）。
+            entitySection = renderEntitySection(
+              resolution.profiles,
+              related: resolution.related,
+              maxChars: math.min(400, room),
+            ).trim();
           }
         } catch (_) {
           // 实体层不可用不影响对话
         }
       }
+      final entityCost = entitySection.isEmpty ? 0 : entitySection.length + 2;
+      final injection = await ref
+          .read(brainServiceProvider)
+          .buildInjection(
+            config: brainConfig,
+            characterId: character.id,
+            sessionId: _sessionId,
+            currentInput: _lastUserTextOf(history),
+            recentUserTexts: _recentUserTextsOf(history, 2),
+            recentMessageIds: _recentMessageIdsOf(
+              historyIds,
+              context.messages.length,
+            ),
+            // 实体段也吃预算：把它占的字符加进 base，buildInjection 只拿剩下的。
+            baseSystemChars: systemContent.length + entityCost,
+          );
+      // 最终收口：实体段优先，易变注入按整行裁到剩余预算，保证总注入 <= 上限。
+      injectionText = composeInjection(
+        entitySection: entitySection,
+        variableText: injection.isEmpty ? '' : injection.text,
+        maxChars: injectionRoom(brainConfig, systemContent.length),
+      );
     } catch (_) {
       // 大脑不可用时不影响对话：用原来的 system prompt。
     }

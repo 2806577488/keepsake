@@ -278,7 +278,10 @@ PersonaUpdate collectTraits(
   );
 }
 
-/// 生成注入用的一句「表达倾向」（self 侧，最多两句）。
+/// 生成「表达倾向」的**值**（不带标签；self 侧，最多两句）。
+///
+/// v0.4.5x：标签（`你的表达倾向：`）只在注入侧拼一次。以前这里自带
+/// `表达倾向：` 前缀，注入侧又套一次 → `表达倾向：表达倾向：…`。
 String describeSelfTendency(PersonaTraits traits) {
   final warmth = traits.selfValue('warmth');
   final directness = traits.selfValue('directness');
@@ -299,20 +302,22 @@ String describeSelfTendency(PersonaTraits traits) {
   if (playfulness >= 0.6) parts.add('可以适度开玩笑');
   if (proactivity >= 0.6) parts.add('你会主动补一句下一步或提醒');
 
-  return '表达倾向：${parts.join('；')}。';
+  return '${parts.join('；')}。';
 }
 
-/// 生成注入用的「用户沟通偏好」（一句，可选）。
+/// 生成「用户沟通偏好」的**值**（不带标签）。
+///
+/// v0.4.5x：标签（`对方的沟通偏好：`）只在注入侧拼一次，避免双标签。
 String describeUserPreference(PersonaTraits traits) {
   final parts = <String>[];
   final directness = traits.userValue('directness');
   final pacing = traits.userValue('pace');
   final humor = traits.userValue('humor');
   final detail = traits.userValue('detail');
-  if (directness >= 0.62) parts.add('用户喜欢直接、少绕弯的回答');
-  if (pacing >= 0.62) parts.add('用户节奏偏快，先给结论');
-  if (humor >= 0.6) parts.add('用户吃玩笑');
-  if (detail >= 0.62) parts.add('用户愿意看细节');
+  if (directness >= 0.62) parts.add('喜欢直接、少绕弯的回答');
+  if (pacing >= 0.62) parts.add('节奏偏快，先给结论');
+  if (humor >= 0.6) parts.add('吃玩笑');
+  if (detail >= 0.62) parts.add('愿意看细节');
   if (parts.isEmpty) return '';
-  return '用户沟通偏好：${parts.join('；')}。';
+  return '${parts.join('；')}。';
 }
