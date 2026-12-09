@@ -1940,17 +1940,33 @@ class ChatController extends Notifier<ChatUiState> {
   }
 
   /// 行数据 → UI 视图（符号表 `_toUi`）。
+  ///
+  /// v0.4.48：兄弟分组只做一次。原来每条消息都调 [_siblingsOf]，等于对全部行
+  /// 扫一遍再排序，长会话打开是 O(n²·log n)（459 轮的会话实测明显卡顿）。
   List<ChatMessage> _toUi() {
     final rows = _chain;
     if (rows.isEmpty) return const <ChatMessage>[];
+
+    // 按父消息分组一次 + 组内序号（branchIndex 1-based）。
+    final siblingsByParent = <String, List<Message>>{};
+    for (final row in _allRows) {
+      final parent = row.rootMessageId ?? '';
+      (siblingsByParent[parent] ??= <Message>[]).add(row);
+    }
+    final branchIndexOf = <String, int>{};
+    for (final entry in siblingsByParent.entries) {
+      entry.value.sort((a, b) => a.index.compareTo(b.index));
+      for (var i = 0; i < entry.value.length; i++) {
+        branchIndexOf[entry.value[i].id] = i + 1;
+      }
+    }
+
     final result = <ChatMessage>[];
     for (var i = 0; i < rows.length; i++) {
       final row = rows[i];
-      final siblings = _siblingsOf(row);
-      final branchIndex = math.max(
-        1,
-        siblings.indexWhere((s) => s.id == row.id) + 1,
-      );
+      final siblings =
+          siblingsByParent[row.rootMessageId ?? ''] ?? <Message>[row];
+      final branchIndex = math.max(1, branchIndexOf[row.id] ?? 1);
       final isStreamingRow = _streaming && row.id == _streamingId;
       final decoded = blk.decodeBlocks(row.content);
       final contentBlocks = <blk.ContentBlock>[...decoded];

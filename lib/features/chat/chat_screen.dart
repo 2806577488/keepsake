@@ -2574,12 +2574,18 @@ class _AttachmentViewState extends State<_AttachmentView> {
 
     Widget content;
     if (isImage && !_failed && attachment.path.isNotEmpty) {
+      // v0.4.48：缩略图按显示尺寸解码。原来直接 `Image.file` 会把整张图
+      // （导入的截图常见 1260×2844）全分辨率解码进内存再缩小，一屏几张
+      // 就能把「进入会话」的那几帧拖出明显卡顿。
+      final double dpr = MediaQuery.devicePixelRatioOf(context);
+      final int cacheWidth = (widget.size * dpr).round().clamp(32, 2048);
       content = ClipRRect(
         borderRadius: skin.rCard,
         child: Image.file(
           File(attachment.path),
           width: widget.size,
           height: widget.size,
+          cacheWidth: cacheWidth,
           fit: BoxFit.cover,
           errorBuilder:
               (BuildContext context, Object error, StackTrace? stack) {

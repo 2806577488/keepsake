@@ -749,6 +749,18 @@ Widget _constrainImageWidth(BuildContext context, Widget child) {
   );
 }
 
+/// markdown 图片的解码宽度上限（v0.4.48）。
+///
+/// 导入会话里的截图常常是 1260×2844，全分辨率解码一张就是十几 MB；
+/// 进入会话/滚动时同时解码几张，图片解码会直接顶到掉帧。按「显示逻辑宽度 ×
+/// 设备像素比」解码，视觉上看不出差别，内存和解码时间都降一个量级。
+int _imageCacheWidth(BuildContext context, double? width) {
+  final double dpr = MediaQuery.devicePixelRatioOf(context);
+  final double logical = width ??
+      (MediaQuery.sizeOf(context).width - kMarkdownHorizontalPadding * 2);
+  return (logical * dpr).round().clamp(64, 2048);
+}
+
 /// markdown 图片统一入口：http(s) / data URI / 本地绝对路径 / 相对 [basePath]。
 Widget _buildImage(
   BuildContext context,
@@ -765,6 +777,7 @@ Widget _buildImage(
   );
   final width = config.width;
   final height = config.height;
+  final int cacheWidth = _imageCacheWidth(context, width);
   try {
     final uri = config.uri;
     final scheme = uri.scheme.toLowerCase();
@@ -780,6 +793,7 @@ Widget _buildImage(
             fit: BoxFit.contain,
             width: width,
             height: height,
+            cacheWidth: cacheWidth,
           ),
         ),
       );
@@ -794,6 +808,7 @@ Widget _buildImage(
             fit: BoxFit.contain,
             width: width,
             height: height,
+            cacheWidth: cacheWidth,
             errorBuilder: (_, _, _) => placeholder,
             loadingBuilder:
                 (BuildContext context, Widget child, ImageChunkEvent? event) {
@@ -828,6 +843,7 @@ Widget _buildImage(
           fit: BoxFit.contain,
           width: width,
           height: height,
+          cacheWidth: cacheWidth,
           errorBuilder: (_, _, _) => placeholder,
         ),
       ),
