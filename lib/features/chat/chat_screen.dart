@@ -2338,20 +2338,25 @@ class _AssistantBodyState extends State<_AssistantBody> {
       );
     }
     final sources = widget.message.searchSources;
-    return KeepsakeMarkdown(
-      data: text,
-      selectable: true,
-      onTapLink: widget.onOpenLink,
-      // 引用角标 [N]：没有来源时不可点（仍是上标数字），有来源时弹出底部
-      // 列表并定位到第 N 条。
-      onCitationTap: sources.isEmpty
-          ? null
-          : (int n) => _showSourcesSheetFor(
-              context,
-              sources,
-              highlightIndex: n - 1,
-              onOpen: (String url) => widget.onOpenLink(url, url, ''),
-            ),
+    // v0.4.53：Markdown 的每一段都是独立的 SelectableText，拖到段落边界选择就断
+    // （用户反馈「消息内不能跨行选中」）。改成外层 SelectionArea、Markdown 本身
+    // 不可选中：SelectionArea 会把这条消息里的所有 Text 纳入同一次选择。
+    return SelectionArea(
+      child: KeepsakeMarkdown(
+        data: text,
+        selectable: false,
+        onTapLink: widget.onOpenLink,
+        // 引用角标 [N]：没有来源时不可点（仍是上标数字），有来源时弹出底部
+        // 列表并定位到第 N 条。
+        onCitationTap: sources.isEmpty
+            ? null
+            : (int n) => _showSourcesSheetFor(
+                context,
+                sources,
+                highlightIndex: n - 1,
+                onOpen: (String url) => widget.onOpenLink(url, url, ''),
+              ),
+      ),
     );
   }
 }
