@@ -20,6 +20,7 @@
 library;
 
 import 'dart:async';
+import 'dart:convert';
 import 'dart:math' as math;
 
 import 'package:drift/drift.dart' show Value;
@@ -1452,6 +1453,16 @@ class ChatController extends Notifier<ChatUiState> {
           }
         }
         final entityCost = entitySection.isEmpty ? 0 : entitySection.length + 2;
+        // v2.3.4（P0a）：这一轮用户输入先结算「对上一轮注入事实的确认/否定」——
+        // 只作用于上一轮真正注入过的事实，按会话隔离；识别不到信号也会清空待反馈列表。
+        try {
+          await ref.read(brainServiceProvider).observeFactFeedback(
+                sessionId: _sessionId,
+                text: _lastUserTextOf(history),
+              );
+        } catch (_) {
+          // 反馈计数失败不影响本轮对话
+        }
         final injection = await ref
             .read(brainServiceProvider)
             .buildInjection(
@@ -1468,6 +1479,8 @@ class ChatController extends Notifier<ChatUiState> {
               baseSystemChars: systemContent.length + entityCost,
               // v2.3.2：当前对象实体 id（entity 作用域事实的可见性）。
               entityIds: entityIds,
+              // v2.3.5：注入里常驻一行「当前角色：<角色名>」。
+              characterName: character.name,
             );
         // 最终收口：实体段优先，易变注入按整行裁到剩余预算，保证总注入 <= 上限。
         injectionText = composeInjection(
@@ -1475,6 +1488,16 @@ class ChatController extends Notifier<ChatUiState> {
           variableText: injection.isEmpty ? '' : injection.text,
           maxChars: injectionRoom(brainConfig, systemContent.length),
         );
+        // v2.3.4：debug 时写一条 `recall-explain`（id/kind/score/conf/sourceKind），
+        // 供离线核查"模型这轮看到的是哪几条、有多可信"；不做运行时自改。
+        if (settings.brainDebug && injection.explain.isNotEmpty) {
+          debugPrint(
+            'recall-explain ${jsonEncode(<String, Object?>{
+              'sessionId': _sessionId,
+              'items': injection.explain,
+            })}',
+          );
+        }
       }
     } catch (_) {
       // 大脑不可用时不影响对话：用原来的 system prompt。

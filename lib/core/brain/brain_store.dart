@@ -129,6 +129,9 @@ class BrainStore {
 
   /// 手工 / 显式写入一条事实（默认 `global`，可指定 session/entity/character）。
   ///
+  /// v2.3.4：默认 `sourceKind='user_said'`（人工补写 = 对话里明确的事实），可显式传
+  /// `inferred` / `tool_result` / `consolidated`。
+  ///
   /// @returns 实际写入/合并的条数（0 = 空文本被忽略）。
   Future<int> upsertFact({
     required String characterId,
@@ -139,6 +142,7 @@ class BrainStore {
     String scopeKind = 'global',
     String scopeId = '',
     String? sourceSession,
+    String sourceKind = 'user_said',
   }) =>
       mergeFacts(
         side,
@@ -150,9 +154,169 @@ class BrainStore {
             scopeKind: scopeKind,
             scopeId: scopeId,
             sourceSession: sourceSession,
+            sourceKind: sourceKind,
           ),
         ],
         characterId: characterId,
+      );
+
+  // -------------------------------------------------------------------------
+  // v2.3.4（P0a）：置信度 / 确认否定
+  // -------------------------------------------------------------------------
+
+  /// 一条事实的置信信息（找不到返回 null）。
+  Future<
+      ({
+        String id,
+        double conf,
+        String sourceKind,
+        int nPlus,
+        int nMinus,
+        double weight,
+      })?> confidenceOf(String id) async {
+    final row = await (db.select(db.memoryFacts)
+          ..where((t) => t.id.equals(id)))
+        .getSingleOrNull();
+    if (row == null) return null;
+    final nPlus = row.nPlus;
+    final nMinus = row.nMinus;
+    return (
+      id: row.id,
+      conf: factConfidence(nPlus, nMinus),
+      sourceKind: normalizeFactSource(row.sourceKind),
+      nPlus: nPlus,
+      nMinus: nMinus,
+      weight: row.weight,
+    );
+  }
+
+  /// 用户确认/否定一条事实：`delta > 0` → `n_plus += 1`；`delta < 0` → `n_minus += 1`
+  /// 且 `weight - 0.05`（下限 0.05）。计数只由**用户反馈**驱动，不接 `used/ignored`。
+  ///
+  /// @returns 更新后的信息；id 不存在返回 null。
+  Future<
+      ({
+        String id,
+        double conf,
+        String sourceKind,
+        int nPlus,
+        int nMinus,
+        double weight,
+      })?> confirmFact(String id, {int delta = 1}) async {
+    final row = await (db.select(db.memoryFacts)
+          ..where((t) => t.id.equals(id)))
+        .getSingleOrNull();
+    if (row == null) return null;
+    final up = delta > 0 ? 1 : 0;
+    final down = delta < 0 ? 1 : 0;
+    final nextPlus = row.nPlus + up;
+    final nextMinus = row.nMinus + down;
+    final nextWeight = delta < 0
+        ? (row.weight - 0.05 < 0.05 ? 0.05 : row.weight - 0.05)
+        : row.weight;
+    await (db.update(db.memoryFacts)..where((t) => t.id.equals(id))).write(
+      MemoryFactsCompanion(
+        nPlus: Value(nextPlus),
+        nMinus: Value(nextMinus),
+        weight: Value(nextWeight),
+        updatedAt: Value(DateTime.now()),
+      ),
+    );
+    return confidenceOf(id);
+  }
+
+  // -------------------------------------------------------------------------
+  // v2.3.5（P0.5）：U 层 —— 设备级用户档案（白名单；只显式写入）
+  // -------------------------------------------------------------------------
+
+  /// U 层全部字段（按白名单顺序）。
+  Future<List<UserProfileEntry>> listUserProfile() async {
+    final rows = await (db.select(db.userProfiles)).get();
+    final order = <String, int>{
+      for (var i = 0; i < kUserProfileFields.length; i++)
+        kUserProfileFields[i]: i,
+    };
+    final entries = rows.map(_userProfileOf).toList(growable: false);
+    final sorted = entries.toList()
+      ..sort(
+        (left, right) =>
+            (order[left.field] ?? 99) - (order[right.field] ?? 99),
+      );
+    return sorted;
+  }
+
+  /// U 层里**可以注入给角色**的字段：`shareable=1`，或 safety/pinned（安全字段无条件包含）。
+  Future<List<UserProfileEntry>> userProfileForPrompt() async {
+    final rows = await listUserProfile();
+    return rows.where((row) => row.injectable).toList(growable: false);
+  }
+
+  /// 写一个 U 字段（**只有显式入口会调用这里；自动抽取永远不写 U**）。
+  ///
+  /// - 白名单外的字段直接拒绝（`{ok:false, reason:'unknown-field'}`）；
+  /// - 安全字段（过敏/禁忌/医疗警告/紧急联系人）强制 `safety=1/pinned=1/shareable=1`；
+  /// - 用户显式声明默认 `source='user_declared'`、`confirmed=1`；迁移来的旧名字是
+  ///   `inferred/0`。
+  Future<({bool ok, String? reason, String field, UserProfileEntry? entry})>
+      upsertUserProfile({
+    required String field,
+    required String value,
+    bool? shareable,
+    bool? safety,
+    bool? pinned,
+    bool? confirmed,
+    String? source,
+  }) async {
+    final key = field.trim();
+    if (!kUserProfileFields.contains(key)) {
+      return (ok: false, reason: 'unknown-field', field: key, entry: null);
+    }
+    final text = value.trim();
+    if (text.isEmpty) {
+      return (ok: false, reason: 'empty-value', field: key, entry: null);
+    }
+    final safetyField = kUserProfileSafetyFields.contains(key);
+    // 安全字段（过敏/禁忌/医疗警告/紧急联系人）**强制** safety/pinned/shareable=1，
+    // 不提供关闭开关（迁移 §5）；调用方显式传 false 也不生效。
+    final safetyFlag = safetyField || (safety ?? false);
+    final pinnedFlag = safetyField || (pinned ?? false);
+    final shareableFlag = safetyField || (shareable ?? true);
+    final sourceValue = (source ?? '').trim().isEmpty
+        ? (key == 'name' && confirmed == false ? 'inferred' : 'user_declared')
+        : source!.trim();
+    final confirmedFlag = confirmed ?? (sourceValue == 'user_declared');
+    await db.into(db.userProfiles).insertOnConflictUpdate(
+          UserProfilesCompanion.insert(
+            field: key,
+            value: Value(text),
+            shareable: Value(shareableFlag ? 1 : 0),
+            safety: Value(safetyFlag ? 1 : 0),
+            pinned: Value(pinnedFlag ? 1 : 0),
+            confirmed: Value(confirmedFlag ? 1 : 0),
+            source: Value(sourceValue),
+            updatedAt: Value(DateTime.now()),
+          ),
+        );
+    final row = await (db.select(db.userProfiles)
+          ..where((t) => t.field.equals(key)))
+        .getSingleOrNull();
+    return (
+      ok: true,
+      reason: null,
+      field: key,
+      entry: row == null ? null : _userProfileOf(row),
+    );
+  }
+
+  UserProfileEntry _userProfileOf(UserProfileRow row) => UserProfileEntry(
+        field: row.field,
+        value: row.value,
+        shareable: row.shareable,
+        safety: row.safety,
+        pinned: row.pinned,
+        confirmed: row.confirmed,
+        source: row.source,
+        updatedAt: row.updatedAt,
       );
 
   /// 某个角色卡是否已经有人格倾向行（导入整理在"记忆关闭"时用它做幂等）。
@@ -176,6 +340,9 @@ class BrainStore {
         scopeKind: row.scopeKind,
         scopeId: row.scopeId,
         sourceSession: row.sourceSession,
+        sourceKind: normalizeFactSource(row.sourceKind),
+        nPlus: row.nPlus,
+        nMinus: row.nMinus,
       );
 
   /// 并入一批候选事实：**同一作用域内**相似度 ≥0.8 视为同一条（权重微增），否则新增；
@@ -196,6 +363,7 @@ class BrainStore {
     required String characterId,
     DateTime? now,
     String sessionId = '',
+    String sourceKind = 'user_said',
   }) async {
     if (incoming.isEmpty) return 0;
     final at = now ?? DateTime.now();
@@ -231,6 +399,8 @@ class BrainStore {
       final text = trimFactText(item.text);
       if (text.isEmpty) continue;
       final scope = scopeOf(item);
+      // v2.3.4（P0a）：来源种类 —— 逐条优先，否则用调用方默认（规则抽取 = user_said）。
+      final itemSource = normalizeFactSource(item.sourceKind ?? sourceKind);
       final scopeKey = factScopeKey(scope.scopeKind, scope.scopeId);
       MemoryFact? match;
       for (final fact in existing) {
@@ -241,6 +411,8 @@ class BrainStore {
         }
       }
       if (match != null) {
+        // v2.3.4：合并到已有行时**保留原行的来源与确认计数**（不把 user_said 降级成
+        // inferred，也不把用户确认次数清零）。
         final nextText = text.length > match.text.length ? text : match.text;
         final nextWeight = clamp01(match.weight + 0.04);
         final index = existing.indexOf(match);
@@ -256,6 +428,9 @@ class BrainStore {
           scopeKind: match.scopeKind,
           scopeId: match.scopeId,
           sourceSession: match.sourceSession ?? scope.sourceSession,
+          sourceKind: match.sourceKind,
+          nPlus: match.nPlus,
+          nMinus: match.nMinus,
         );
         existing[index] = updated;
         await (db.update(db.memoryFacts)..where((t) => t.id.equals(match!.id)))
@@ -279,6 +454,7 @@ class BrainStore {
         scopeKind: scope.scopeKind,
         scopeId: scope.scopeId,
         sourceSession: scope.sourceSession,
+        sourceKind: itemSource,
       );
       await db.into(db.memoryFacts).insert(
             MemoryFactsCompanion.insert(
@@ -292,6 +468,7 @@ class BrainStore {
               scopeKind: Value(fact.scopeKind),
               scopeId: Value(fact.scopeId),
               sourceSession: Value(fact.sourceSession),
+              sourceKind: Value(fact.sourceKind),
             ),
           );
       existing.add(fact);
@@ -835,6 +1012,9 @@ class BrainStore {
                 definitionEvidence: Value(0),
               ),
             );
+        // v2.3.5：U 层是**设备级**用户隐私（姓名/过敏/紧急联系人），"忘掉一切"必须连它一起清；
+        // 按角色清空时不删（它是全设备共享的，不属于某一角色）。
+        await db.delete(db.userProfiles).go();
         return;
       }
       await (db.delete(db.memoryFacts)
