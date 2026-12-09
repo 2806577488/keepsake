@@ -277,6 +277,8 @@ List<SessionCluster> clusterSessions(
   List<SessionPreview> sessions, {
   double threshold = kClusterThreshold,
   int titleDedupeStart = 2,
+  /// 聚类进度（v0.4.56）：每处理完一行回调一次，后台补建几万个会话时 UI 才有反馈。
+  void Function(int done, int total)? onProgress,
 }) {
   if (sessions.isEmpty) return const <SessionCluster>[];
   final features = <_Features>[for (final s in sessions) _Features(s)];
@@ -284,17 +286,19 @@ List<SessionCluster> clusterSessions(
   // 1) 两两比较，超过阈值就并类。
   final uf = _UnionFind(sessions.length);
   for (var i = 0; i < sessions.length; i++) {
-    if (features[i].isEmpty) continue;
-    for (var j = i + 1; j < sessions.length; j++) {
-      if (features[j].isEmpty) continue;
-      final sim = sessionSimilarity(
-        sessions[i],
-        sessions[j],
-        featureA: features[i],
-        featureB: features[j],
-      );
-      if (sim >= threshold) uf.union(i, j);
+    if (!features[i].isEmpty) {
+      for (var j = i + 1; j < sessions.length; j++) {
+        if (features[j].isEmpty) continue;
+        final sim = sessionSimilarity(
+          sessions[i],
+          sessions[j],
+          featureA: features[i],
+          featureB: features[j],
+        );
+        if (sim >= threshold) uf.union(i, j);
+      }
     }
+    onProgress?.call(i + 1, sessions.length);
   }
 
   // 2) 按根聚组，保持首次出现顺序。

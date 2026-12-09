@@ -95,7 +95,7 @@ class _DataMaintenanceSectionState extends ConsumerState<DataMaintenanceSection>
       return;
     }
     setState(() => _backfilling = true);
-    _toast('正在补建角色卡（共 ${missing.length} 个），完成前可以继续操作');
+    _toast('正在按话题聚类补建（共 ${missing.length} 个会话），可能需要一会儿');
     try {
       final CardBackfillResult result = await ref
           .read(cardBackfillProvider.notifier)
