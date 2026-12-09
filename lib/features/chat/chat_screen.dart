@@ -29,10 +29,12 @@ import 'package:permission_handler/permission_handler.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:share_plus/share_plus.dart';
 import 'package:url_launcher/url_launcher.dart';
 
 import '../../core/chat/attachments.dart' show AttachmentRules;
 import '../../core/chat/image_util.dart' show imageSizeOf;
+import '../../core/export/exporter.dart' show exportSubsetToFile;
 import '../../core/providers.dart';
 // 为什么：chip 的图标 15 / 字号 12 只在 token 层有常量，页面里写死会和三套皮肤脱节。
 import '../../core/skin_tokens.dart' show kChipFontSize, kChipIconSize;
@@ -47,6 +49,7 @@ import '../../core/voice/voice_hold.dart';
 import '../settings/settings_screen.dart';
 import 'chat_controller.dart';
 import 'session_usage_bar.dart';
+import 'share_text.dart';
 import 'voice_button.dart';
 import 'gallery/gallery_page.dart';
 import 'widgets/markdown_view.dart';
@@ -85,6 +88,13 @@ class _ChatScreenState extends ConsumerState<ChatScreen> {
 
   /// 是否已经做过"进会话先贴底"的初始定位。
   bool _didInitialPin = false;
+
+  /// 气泡是否已经可以走完整 Markdown（v0.4.49）。
+  ///
+  /// 进会话的第一帧先用纯文本渲染：窗口里每条都做 Markdown 解析 + 文本排版，
+  /// 在 20 轮以上的会话上会明显掉帧。等贴到底的那一帧之后再置 true，只让
+  /// **可见的**几条升级成完整排版。
+  bool _richBodies = false;
 
   /// 是否自动跟随最新消息（用户一碰屏幕就停，回到最底部才恢复）。
   ///
@@ -1151,6 +1161,91 @@ class _ChatScreenState extends ConsumerState<ChatScreen> {
   }
 
   // -------------------------------------------------------------------------
+  // 分享（v0.4.49）
+  // -------------------------------------------------------------------------
+
+  /// 「更多」菜单 → 分享：先选文本还是会话文件。
+  Future<void> _shareSession() async {
+    final String? choice = await showModalBottomSheet<String>(
+      context: context,
+      showDragHandle: true,
+      builder: (sheetContext) => SafeArea(
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          children: <Widget>[
+            ListTile(
+              leading: const Icon(Icons.notes_rounded),
+              title: const Text('分享为文本'),
+              subtitle: const Text('Markdown 纯文本，微信里可直接阅读'),
+              onTap: () => Navigator.of(sheetContext).pop('text'),
+            ),
+            ListTile(
+              leading: const Icon(Icons.folder_zip_outlined),
+              title: const Text('分享为会话文件'),
+              subtitle: const Text('ZIP，可被留声重新导入；微信不支持发 ZIP'),
+              onTap: () => Navigator.of(sheetContext).pop('file'),
+            ),
+            const SizedBox(height: 8),
+          ],
+        ),
+      ),
+    );
+    if (!mounted || choice == null) return;
+    if (choice == 'file') {
+      await _shareSessionZip();
+    } else {
+      await _shareSessionText();
+    }
+  }
+
+  /// 出口 ①：整段会话 → Markdown 文本（系统分享面板）。
+  Future<void> _shareSessionText() async {
+    final ChatUiState state = _state;
+    final String markdown = shareMarkdownOf(
+      title: state.title.trim().isEmpty
+          ? (widget.initialTitle ?? '')
+          : state.title,
+      messages: state.messages,
+    );
+    if (markdown.length > kShareTextLimit) {
+      _toast('会话太长，改为分享会话文件');
+      await _shareSessionZip();
+      return;
+    }
+    try {
+      await SharePlus.instance.share(
+        ShareParams(
+          text: markdown,
+          subject: state.title.trim().isEmpty ? kShareUntitledTitle : state.title,
+        ),
+      );
+      _toast('已分享会话文本');
+    } catch (error) {
+      _toast('分享失败：$error');
+    }
+  }
+
+  /// 出口 ②：单个会话导出成 ZIP 并唤起系统分享（与列表页「导出」同一套）。
+  Future<void> _shareSessionZip() async {
+    try {
+      final result = await exportSubsetToFile(
+        ref.read(databaseProvider),
+        <String>[widget.sessionId],
+      );
+      await SharePlus.instance.share(
+        ShareParams(
+          files: <XFile>[XFile(result.path, mimeType: 'application/zip')],
+          subject: result.fileName,
+          text: result.fileName,
+        ),
+      );
+      _toast('已导出 ${result.sessions} 个会话');
+    } catch (error) {
+      _toast('分享失败：$error');
+    }
+  }
+
+  // -------------------------------------------------------------------------
   // 构建
   // -------------------------------------------------------------------------
 
@@ -1160,8 +1255,7 @@ class _ChatScreenState extends ConsumerState<ChatScreen> {
     ChatUiState state,
     ChatMessage message,
     int index,
-  ) {
-    final isLast = index == state.messages.length - 1;
+  ) {    final isLast = index == state.messages.length - 1;
     // E-07：每条气泡独立重绘边界——流式时只有正在生成的那条会重绘，
     // 已完成的消息不跟着一起重排版。
     return RepaintBoundary(
@@ -1182,6 +1276,7 @@ class _ChatScreenState extends ConsumerState<ChatScreen> {
             : null,
         onToast: _toast,
         showTail: isLast,
+        rich: _richBodies,
       ),
     );
   }
@@ -1198,6 +1293,14 @@ class _ChatScreenState extends ConsumerState<ChatScreen> {
       _didInitialPin = true;
       WidgetsBinding.instance.addPostFrameCallback((_) {
         if (mounted) _pinToBottom();
+      });
+    }
+
+    // 贴底那一帧之后再升级 Markdown：注册顺序保证 _pinToBottom 先跑，
+    // 于是升级时列表已经在底部，只会解析可见的几条。
+    if (!_richBodies && state.messages.isNotEmpty && !state.loading) {
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        if (mounted && !_richBodies) setState(() => _richBodies = true);
       });
     }
 
@@ -1273,7 +1376,9 @@ class _ChatScreenState extends ConsumerState<ChatScreen> {
           PopupMenuButton<String>(
             tooltip: '更多',
             onSelected: (String value) {
-              if (value == 'settings') {
+              if (value == 'share') {
+                unawaited(_shareSession());
+              } else if (value == 'settings') {
                 Navigator.of(context).push(
                   MaterialPageRoute<void>(
                     builder: (_) => const SettingsScreen(),
@@ -1282,6 +1387,16 @@ class _ChatScreenState extends ConsumerState<ChatScreen> {
               }
             },
             itemBuilder: (BuildContext context) => <PopupMenuEntry<String>>[
+              const PopupMenuItem<String>(
+                value: 'share',
+                child: Row(
+                  children: <Widget>[
+                    Icon(Icons.ios_share_rounded, size: 18),
+                    SizedBox(width: 12),
+                    Text('分享'),
+                  ],
+                ),
+              ),
               const PopupMenuItem<String>(value: 'settings', child: Text('设置')),
             ],
           ),
@@ -1745,6 +1860,7 @@ class _MessageBubble extends StatelessWidget {
     this.onNextBranch,
     this.onRegenerate,
     this.showTail = false,
+    this.rich = true,
   });
 
   final ChatMessage message;
@@ -1756,6 +1872,9 @@ class _MessageBubble extends StatelessWidget {
   final VoidCallback? onNextBranch;
   final VoidCallback? onRegenerate;
   final bool showTail;
+
+  /// 首帧先纯文本、贴底后再升级 Markdown（见 [_AssistantBody.rich]）。
+  final bool rich;
 
   @override
   Widget build(BuildContext context) {
@@ -1838,7 +1957,11 @@ class _MessageBubble extends StatelessWidget {
                           ),
                         ),
                       )
-                    : _AssistantBody(message: message, onOpenLink: onOpenLink),
+                    : _AssistantBody(
+                        message: message,
+                        onOpenLink: onOpenLink,
+                        rich: rich,
+                      ),
               ),
             if (message.attachments.isNotEmpty)
               Padding(
@@ -2027,10 +2150,18 @@ class _AssistantAvatar extends StatelessWidget {
 /// 27k 字级别会让一帧耗时数秒，直接触发 ANR（实测 9.9s/帧）。
 /// 用户点「展开完整排版」再走 Markdown。
 class _AssistantBody extends StatefulWidget {
-  const _AssistantBody({required this.message, required this.onOpenLink});
+  const _AssistantBody({
+    required this.message,
+    required this.onOpenLink,
+    this.rich = true,
+  });
 
   final ChatMessage message;
   final void Function(String text, String? href, String title) onOpenLink;
+
+  /// 首帧先按纯文本渲染（v0.4.49）：进会话时窗口里每条都做 Markdown 解析会
+  /// 顶出明显掉帧；贴到底之后再把可见的几条升级成完整排版。
+  final bool rich;
 
   /// 超过这个字数先纯文本渲染。
   static const int plainTextThreshold = 12000;
@@ -2055,6 +2186,19 @@ class _AssistantBodyState extends State<_AssistantBody> {
     // E-07：流式期间只渲染**纯文本**，不做 Markdown 解析、不做代码高亮。
     // 这一段是 v3.2 §3 卡顿的根因之一（每个 tick 都重新解析整段并逐帧高亮代码块）；
     // 流结束后 streaming 变 false，会自动换成下面的完整 KeepsakeMarkdown（一次性解析）。
+    if (!widget.rich) {
+      // 进会话首帧：纯文本，不做 Markdown 解析（解析成本在长会话上很显眼）。
+      return Padding(
+        padding: const EdgeInsets.fromLTRB(16, 14, 16, 0),
+        child: Text(
+          text,
+          style: theme.textTheme.bodyLarge?.copyWith(
+            fontSize: skin.fsBody,
+            height: skin.lineHeight,
+          ),
+        ),
+      );
+    }
     if (widget.message.streaming) {
       return Padding(
         padding: const EdgeInsets.fromLTRB(16, 14, 16, 0),
