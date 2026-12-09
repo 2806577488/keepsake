@@ -32,6 +32,7 @@ import 'package:share_plus/share_plus.dart';
 
 import 'package:keepsake/core/brain/brain_service.dart';
 import 'package:keepsake/core/characters/character_service.dart';
+import 'package:keepsake/core/chat/blocks.dart';
 import 'package:keepsake/core/export/exporter.dart';
 import 'package:keepsake/core/import/import_task.dart';
 import 'package:keepsake/core/providers.dart';
@@ -41,7 +42,6 @@ import 'package:keepsake/core/theme.dart';
 import 'package:keepsake/core/usage/usage_store.dart';
 import 'package:keepsake/features/chat/chat_screen.dart';
 import 'swipe_reveal_delete.dart';
-import 'search_snippet.dart';
 import 'package:keepsake/features/sessions/delete_task.dart';
 import 'package:keepsake/features/sessions/sessions_providers.dart';
 import 'package:keepsake/features/settings/settings_screen.dart';
@@ -1461,7 +1461,7 @@ class _SearchResults extends ConsumerWidget {
       ListTile(
         leading: const Icon(Icons.chat_bubble_outline),
         title: Text(
-          _snippet(hit.content, query),
+          _snippet(hit.content),
           maxLines: 2,
           overflow: TextOverflow.ellipsis,
         ),
@@ -1485,12 +1485,34 @@ class _SearchResults extends ConsumerWidget {
     );
   }
 
-  /// 命中片段：只取用户可见正文（不含思考过程），围绕命中词截取。
-  static String _snippet(String content, String query) {
-    final text = visibleSearchText(content);
-    if (text.isEmpty) return '（空消息）';
-    final snippet = snippetAroundMatch(text, query);
-    return snippet.isEmpty ? '（空消息）' : snippet;
+  /// 命中片段：把 blocks JSON 解成可读文字（text / thinking / 搜索标题 / 附件名），
+  /// 压平空白并截断到 120 字。
+  static String _snippet(String content) {
+    final flat = _plainText(content);
+    if (flat.isEmpty) return '（空消息）';
+    if (flat.length <= 120) return flat;
+    return '${flat.substring(0, 120)}…';
+  }
+
+  static String _plainText(String content) {
+    final buffer = StringBuffer();
+    for (final block in decodeBlocks(content)) {
+      final text = switch (block.type) {
+        BlockType.text || BlockType.code || BlockType.mermaid => block.text,
+        BlockType.thinking => block.thinking ?? block.text,
+        BlockType.webSearchResult || BlockType.webSearchToolResult =>
+          block.title ?? block.snippet ?? block.url,
+        BlockType.image => '[图片]${block.fileName ?? ''}',
+        BlockType.file => '[文件]${block.fileName ?? ''}',
+        BlockType.unknown => block.text,
+      };
+      if (text != null && text.trim().isNotEmpty) {
+        if (buffer.isNotEmpty) buffer.write(' ');
+        buffer.write(text);
+      }
+    }
+    final joined = buffer.isEmpty ? content : buffer.toString();
+    return joined.replaceAll(RegExp(r'\s+'), ' ').trim();
   }
 
   static String _relativeTime(DateTime updatedAt) {

@@ -22,8 +22,6 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import 'package:keepsake/core/providers.dart';
 
-import 'search_snippet.dart';
-
 /// 会话是否置顶（位值来自 `core/db/database.dart` 的 `SessionFlag.pinned`）。
 bool isSessionPinned(Session session) =>
     (session.flags & SessionFlag.pinned) != 0;
@@ -82,14 +80,7 @@ final FutureProvider<List<SessionSearchHit>> sessionSearchResultsProvider =
     FutureProvider<List<SessionSearchHit>>((ref) async {
       final query = ref.watch(sessionSearchQueryProvider).trim();
       if (query.isEmpty) return const <SessionSearchHit>[];
-      final hits = await ref.watch(sessionSearchProvider(query).future);
-      // v0.4.52：SQL 的 LIKE 打在 blocks JSON 上，会把**思考过程**里的词也算命中。
-      // 用户搜「混淆」却看到一堆模型内心独白，就是这个原因。这里再按可见正文筛一遍。
-      final visible = <SessionSearchHit>[
-        for (final hit in hits)
-          if (hit.isTitleHit || contentMatchesQuery(hit.content, query)) hit,
-      ];
-      return visible.length <= 50 ? visible : visible.sublist(0, 50);
+      return ref.watch(sessionSearchProvider(query).future);
     });
 
 // ---------------------------------------------------------------------------
