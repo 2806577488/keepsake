@@ -45,6 +45,32 @@ void main() {
     });
   });
 
+  group('虚词不建号（v0.4.53，对齐 dsh-brain v2.3.1）', () {
+    test('量词/代词/指示词不当名字', () {
+      for (final text in <String>[
+        '这位大姐说她头疼三天了',
+        '一个阿姨来复诊，说胃胀',
+        '项目一起做，先做接口',
+        '病人好多了，昨天退烧',
+        '我们下一个病人再看',
+        '患者有这些症状',
+      ]) {
+        expect(
+          extractEntityCandidates(text).isEmpty,
+          true,
+          reason: '不该建号：$text',
+        );
+      }
+    });
+
+    test('合法正例仍然抽得出来', () {
+      expect(extractEntityCandidates('患者张三主诉咳嗽').first.name, '张三');
+      expect(extractEntityCandidates('病人：李姐').first.name, '李姐');
+      expect(extractEntityCandidates('客户王先生').first.name, '王先生');
+      expect(extractEntityCandidates('项目留声下个月上线').first.name, '留声');
+    });
+  });
+
   group('宁缺毋滥', () {
     test('普通句子不产生对象', () {
       expect(extractEntityCandidates('今天天气不错，我们先吃饭').isEmpty, true);
@@ -65,6 +91,7 @@ void main() {
     test('类型中文名', () {
       expect(kindLabelOf('patient'), '患者');
       expect(kindLabelOf('project'), '项目');
+      expect(kindLabelOf('person'), '人物');
       expect(kindLabelOf('unknown'), '对象');
     });
   });
@@ -98,13 +125,52 @@ void main() {
       expect(text.contains('李四'), true);
     });
 
-    test('超预算截断', () {
+    test('空的当前对象整块跳过', () {
+      // 既没有要点也没有轮次：不输出空的【当前对象】，避免「有名无实」的块。
       final text = renderEntitySection(
         const <EntityProfileView>[EntityProfileView(name: '张三', kindLabel: '患者')],
-        maxChars: 10,
       );
-      expect(text.length <= 10, true);
-      expect(text.endsWith('…'), true);
+      expect(text, '');
+    });
+
+    test('要点带类型标签，通用 kind 不带', () {
+      final text = renderEntitySection(
+        const <EntityProfileView>[
+          EntityProfileView(
+            name: '张三',
+            kindLabel: '患者',
+            facts: <EntityFactView>[
+              EntityFactView(kind: '主诉', text: '咳嗽三天'),
+              EntityFactView(kind: '备注', text: '复诊时带片子'),
+            ],
+          ),
+        ],
+      );
+      expect(text.contains('- [主诉] '), true);
+      expect(text.contains('- [备注] '), false);
+      expect(text.contains('复诊时带片子'), true);
+    });
+
+    test('超预算按整行裁，不切半句', () {
+      final text = renderEntitySection(
+        const <EntityProfileView>[
+          EntityProfileView(
+            name: '张三',
+            kindLabel: '患者',
+            facts: <EntityFactView>[
+              EntityFactView(kind: '主诉', text: '咳嗽三天，夜间加重，痰少而黏'),
+            ],
+            turns: <EntityTurnView>[EntityTurnView(text: '张三复诊，咳嗽好转')],
+          ),
+        ],
+        // 只够放标题，要点行整行被丢掉（不是把它切成半句）。
+        maxChars: 25,
+      );
+      expect(text.length <= 25, true);
+      expect(text.contains('痰少而黏'), false);
+      expect(text.contains('咳嗽三天'), false);
+      expect(text.endsWith('…'), false);
+      expect(text, '【当前对象 · 张三（患者）】');
     });
   });
 

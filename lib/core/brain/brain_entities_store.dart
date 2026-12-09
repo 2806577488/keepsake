@@ -36,6 +36,26 @@ typedef EntityResolution = ({
   List<EntityRelatedView> related,
 });
 
+/// 指代词：只有出现这些词，才允许用「本会话焦点」兜底（换对象又没点名时宁可空着）。
+final RegExp _anaphorPattern = RegExp(r'他|她|它|这位|那位|这个|那个|该患者|该客户|此对象');
+
+/// ASCII 名字的词边界检查（中文没有空格，只能对 ASCII 做边界）。
+bool _mentionBoundaryOk(String text, String name) {
+  final index = text.indexOf(name);
+  if (index < 0) return false;
+  final ascii = RegExp(r'[A-Za-z0-9]');
+  final first = name[0];
+  final last = name[name.length - 1];
+  if (ascii.hasMatch(first) && index > 0 && ascii.hasMatch(text[index - 1])) {
+    return false;
+  }
+  final after = index + name.length;
+  if (ascii.hasMatch(last) && after < text.length && ascii.hasMatch(text[after])) {
+    return false;
+  }
+  return true;
+}
+
 class BrainEntityStore {
   BrainEntityStore(this._db);
 
@@ -47,17 +67,19 @@ class BrainEntityStore {
   // 读
   // -------------------------------------------------------------------------
 
+  /// 列出一张角色卡下的实体。`limit == null` 表示**不截断**（匹配/查重用；
+  /// 以前写死 500，实体一多就静默失效）。
   Future<List<EntityRow>> listForCharacter(
     String characterId, {
-    int limit = 500,
+    int? limit,
   }) {
-    return (_db.select(_db.entities)
-          ..where((t) => t.characterId.equals(characterId))
-          ..orderBy(<OrderClauseGenerator<$EntitiesTable>>[
-            (t) => OrderingTerm.desc(t.updatedAt),
-          ])
-          ..limit(limit))
-        .get();
+    final query = _db.select(_db.entities)
+      ..where((t) => t.characterId.equals(characterId))
+      ..orderBy(<OrderClauseGenerator<$EntitiesTable>>[
+        (t) => OrderingTerm.desc(t.updatedAt),
+      ]);
+    if (limit != null) query.limit(limit);
+    return query.get();
   }
 
   Future<EntityRow?> findByName(String characterId, String name) async {
@@ -73,6 +95,9 @@ class BrainEntityStore {
   }
 
   /// 本轮文本里出现的已知对象（长名优先）。
+  ///
+  /// v0.4.53 对齐 dsh-brain v2.3.1：扫全表（不再 500 条窗口）；名字必须过统一白名单；
+  /// ASCII 名字要求左右不是字母数字（`Tom` 不再命中 `Tomcat`）。
   Future<List<EntityRow>> resolveMentions(
     String characterId,
     String text, {
@@ -84,9 +109,9 @@ class BrainEntityStore {
       final names = <String>[
         row.name,
         ..._decodeAliases(row.aliasesJson),
-      ].where((name) => name.length >= 2);
+      ].where((name) => name.length >= 2 && isAcceptableName(name));
       for (final name in names) {
-        if (text.contains(name)) {
+        if (_mentionBoundaryOk(text, name)) {
           hits.add((entity: row, length: name.length));
           break;
         }
@@ -350,7 +375,8 @@ class BrainEntityStore {
         sessionId,
         entities.map((entity) => entity.id).toList(growable: false),
       );
-    } else {
+    } else if (_anaphorPattern.hasMatch(text)) {
+      // 只有出现指代词（他/她/这位…）才继承焦点；换对象又没点名时只返回空。
       entities = await focusEntities(characterId, sessionId, ttl: ttl);
       viaFocus = entities.isNotEmpty;
     }
@@ -403,13 +429,9 @@ class BrainEntityStore {
           at: message.at,
           snippet: message.userText,
         );
-        await addFact(
-          characterId: characterId,
-          entityId: entity.id,
-          kind: '备注',
-          text: message.userText,
-          at: message.at,
-        );
+        // v0.4.53：**不再把整句用户原话写成实体要点**（那是「当前对象退化成最近
+        // 对话回收站」和「原文 + 聊到：双份注入」的根源）。轮次关联由 linkTurn 负责，
+        // 事实只来自结构化抽取（主诉/处方/复诊…）或手工补。
       }
 
       for (final candidate in extractEntityCandidates(combined)) {
