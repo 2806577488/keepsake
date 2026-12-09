@@ -953,8 +953,11 @@ class _SessionRow extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final skin = KeepsakeSkinColors.of(context);
+    // 行底色必须不透明：这行包在 SwipeRevealDelete 里，它底层是一层
+    // errorContainer 红底 + 垃圾桶，只有左滑时才该露出来。行透明时那层
+    // 红底会整片透到列表上，整个会话列表变成粉色，垃圾桶也常驻在右侧。
     return Material(
-      color: selected ? skin.selectionBg : Colors.transparent,
+      color: selected ? skin.selectionBg : skin.c.surface,
       child: InkWell(
         onTap: onTap,
         onLongPress: onLongPress,
