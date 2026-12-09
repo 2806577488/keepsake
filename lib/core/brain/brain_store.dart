@@ -550,7 +550,9 @@ class BrainStore {
   /// 从 `messages` 里取**同一个角色**下的最近原文，供 bigram 召回。
   ///
   /// 通过 `sessions.character_id` 过滤：跨角色绝不召回。
-  /// 只取 `user` / `assistant` 且无错误标记的消息；返回纯文本（去掉 blocks JSON）。
+  /// **只取 `user` 角色**（v0.4.5x，对齐 dsh-brain v2.3.1 §3）：助手自己的回复不参与
+  /// 「你以前说过」召回——把 assistant 原文当"用户说过的话"注入，等于让模型把自己的
+  /// 旧输出当用户事实回灌。原文（含 assistant）仍在 `messages` 里，检索不受影响。
   Future<List<RecallCandidateTurn>> recallCandidates({
     required String characterId,
     String? sessionId,
@@ -563,12 +565,12 @@ class BrainStore {
     final sql = scopedSession.isEmpty
         ? 'SELECT m.id, m.role, m.content, m.created_at FROM messages m '
             'JOIN sessions s ON s.id = m.session_id '
-            'WHERE s.character_id = ?1 AND m.role IN (\'user\', \'assistant\') '
+            'WHERE s.character_id = ?1 AND m.role = \'user\' '
             'ORDER BY m.created_at DESC LIMIT ?2'
         : 'SELECT m.id, m.role, m.content, m.created_at FROM messages m '
             'JOIN sessions s ON s.id = m.session_id '
             'WHERE s.character_id = ?1 AND m.session_id = ?3 '
-            'AND m.role IN (\'user\', \'assistant\') '
+            'AND m.role = \'user\' '
             'ORDER BY m.created_at DESC LIMIT ?2';
     final rows = await db.customSelect(
       sql,
@@ -669,6 +671,13 @@ class BrainStore {
   ///
   /// [characterId] 为空时清**全部角色**（设置页会给二次确认）；
   /// 指定角色时只清那一个角色，别的角色一点不动。
+  ///
+  /// v0.4.53（对齐 dsh-brain v2.3.1 §1 reset）：连**实体层、表意识槽位、角色定义**一起清。
+  /// 以前只清 facts/episodes/recall/mood/persona，于是重置之后患者档案、焦点槽位、
+  /// 模型写的「我是谁」都还在，还会继续被注入。原文（messages）仍然一条不删。
+  ///
+  /// 注意：**角色卡本身（卡名/用户写的人设）保留**，只清模型写的 `definition*` 与版本历史——
+  /// 卡是用户资产，清空记忆不该把卡一起删掉。
   Future<void> clearAll({String? characterId}) async {
     final scoped = characterId != null && characterId.trim().isNotEmpty;
     await db.transaction(() async {
@@ -679,6 +688,23 @@ class BrainStore {
         await db.delete(db.moodStates).go();
         await db.delete(db.moodHistory).go();
         await db.delete(db.personaTraitRows).go();
+        // 实体层：档案 / 要点 / 轮次关联（原文仍在 messages）。
+        await db.delete(db.entityFacts).go();
+        await db.delete(db.entityTurns).go();
+        await db.delete(db.entities).go();
+        // 表意识槽位（「眼下在说谁」）。
+        await db.delete(db.brainWmState).go();
+        // 角色定义与版本历史（「我是谁」）：只清**模型写的那层**，保留角色卡本身
+        // （卡名/人设是用户资产；重置记忆不该把卡一起删掉）。
+        await db.delete(db.characterVersions).go();
+        await db.update(db.characters).write(
+              const CharactersCompanion(
+                definition: Value(''),
+                definitionVersion: Value(0),
+                definitionSource: Value(''),
+                definitionEvidence: Value(0),
+              ),
+            );
         return;
       }
       await (db.delete(db.memoryFacts)
@@ -699,6 +725,33 @@ class BrainStore {
       await (db.delete(db.personaTraitRows)
             ..where((t) => t.characterId.equals(characterId)))
           .go();
+      // 实体层（先删子表再删档案，避免留下悬空要点/关联）。
+      await (db.delete(db.entityFacts)
+            ..where((t) => t.characterId.equals(characterId)))
+          .go();
+      await (db.delete(db.entityTurns)
+            ..where((t) => t.characterId.equals(characterId)))
+          .go();
+      await (db.delete(db.entities)
+            ..where((t) => t.characterId.equals(characterId)))
+          .go();
+      await (db.delete(db.brainWmState)
+            ..where((t) => t.characterId.equals(characterId)))
+          .go();
+      await (db.delete(db.characterVersions)
+            ..where((t) => t.characterId.equals(characterId)))
+          .go();
+      // 同上：只清模型写的定义，保留该角色卡。
+      await (db.update(db.characters)
+            ..where((t) => t.id.equals(characterId)))
+          .write(
+        const CharactersCompanion(
+          definition: Value(''),
+          definitionVersion: Value(0),
+          definitionSource: Value(''),
+          definitionEvidence: Value(0),
+        ),
+      );
     });
   }
 

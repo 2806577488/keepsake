@@ -78,7 +78,6 @@ class BrainService {
     if (budget <= 0) return const BrainInjection();
 
     var personaLine = '';
-    var moodLine = '';
     final items = <RecallItem>[];
     final terms = <String, List<String>>{};
     final components = <String, Map<String, double>>{};
@@ -91,7 +90,7 @@ class BrainService {
     final wTop = weights.weightOf('topic');
     final normalizer = math.max(0.001, wRel + wRec + wTop);
 
-    // 1) 人格：一句「表达倾向」。
+    // 1) 人格：一句「表达倾向」（下层只返回值，标签只在这里拼一次）。
     if (config.personaEnabled) {
       try {
         final traits = await _store.personaTraits(characterId);
@@ -101,22 +100,16 @@ class BrainService {
           personaLine = [
             if (self.isNotEmpty) '你的表达倾向：$self',
             if (user.isNotEmpty) '对方的沟通偏好：$user',
-          ].join('；');
+          ].join('\n');
         }
       } catch (_) {
         personaLine = '';
       }
     }
 
-    // 2) 情绪：一句「当前心情」。
-    if (config.moodEnabled) {
-      try {
-        final state = await _store.mood(characterId);
-        if (state != null) moodLine = '当前心情：${describeMood(state)}';
-      } catch (_) {
-        moodLine = '';
-      }
-    }
+    // 2) 情绪（v0.4.5x，对齐 dsh-brain v2.3.1 §4）：**不再注入**「当前心情 / 此刻状态」。
+    // 模型不该从一个随时间衰减的本地数值替用户下"累不累"的结论；心情只当内部状态
+    // （observeTurn 里更新、设置页展示），不进 prompt。
 
     // 3) 记忆：相关原文片段 + 事实 + 情节。
     if (config.memoryEnabled) {
@@ -127,6 +120,8 @@ class BrainService {
         );
         final now = DateTime.now();
         for (final candidate in candidates) {
+          // 只召回用户自己说过的话（store 侧已按 role 过滤，这里再守一道）。
+          if (candidate.role != 'user') continue;
           if (recallLines.length >= config.recallTurnLimit) break;
           if (recentMessageIds.contains(candidate.messageId)) continue;
           if (isNoiseRecallText(candidate.text, candidate.role)) continue;
@@ -216,13 +211,12 @@ class BrainService {
       }
     }
 
-    // 4) 预算内组装（先砍回忆，再砍情绪，最后人格）。
+    // 4) 预算内组装（先砍回忆，再砍人格；情绪行已不再注入）。
     String recallText() => recallLines.isEmpty
         ? ''
         : '【工作记忆 · 相关回忆】\n${recallLines.join('\n')}';
     var text = <String>[
       if (personaLine.isNotEmpty) '【人格】$personaLine',
-      if (moodLine.isNotEmpty) '【情绪】$moodLine',
       if (recallLines.isNotEmpty) recallText(),
     ].join('\n');
     var dropped = 0;
@@ -231,14 +225,12 @@ class BrainService {
       dropped++;
       text = <String>[
         if (personaLine.isNotEmpty) '【人格】$personaLine',
-        if (moodLine.isNotEmpty) '【情绪】$moodLine',
         if (recallLines.isNotEmpty) recallText(),
       ].join('\n');
     }
     if (text.length > budget) {
       final short = <String>[
         if (personaLine.isNotEmpty) '【人格】$personaLine',
-        if (moodLine.isNotEmpty) '【情绪】$moodLine',
       ].join('\n');
       text = short.length <= budget ? short : '';
     }
@@ -274,7 +266,6 @@ class BrainService {
     return BrainInjection(
       text: text,
       items: keptItems,
-      moodLine: text.contains('【情绪】') ? moodLine : '',
       personaLine: text.contains('【人格】') ? personaLine : '',
       recallChars: recallText().length,
       dropped: dropped,
@@ -292,9 +283,8 @@ class BrainService {
   }) async {
     if (!config.anyEnabled || characterId.trim().isEmpty) return;
 
-    // 情绪：先衰减再按信号 EMA 更新，落库 + 轨迹。
+    // 情绪：先衰减再按信号 EMA 更新，落库 + 轨迹（仅内部状态，v0.4.5x 起不再注入）。
     MoodState? mood;
-    var moodReason = '';
     if (config.moodEnabled) {
       try {
         final current = await _store.mood(characterId) ?? MoodState.initial();
@@ -304,7 +294,6 @@ class BrainService {
           assistantText: assistantText,
         );
         mood = update.state;
-        moodReason = update.reason;
         await _store.saveMood(characterId, update.state, reason: update.reason);
       } catch (_) {}
     }
@@ -510,3 +499,48 @@ class BrainService {
 final Provider<BrainService> brainServiceProvider = Provider<BrainService>(
   (ref) => BrainService(ref.watch(databaseProvider)),
 );
+
+// ---------------------------------------------------------------------------
+// 注入预算（v0.4.5x，对齐 dsh-brain v2.3.1 §3）
+// ---------------------------------------------------------------------------
+
+/// 注入剩余预算：`systemInjectMaxChars` 减去固定 system 文本长度。
+///
+/// 实体段与易变注入（人格/召回）**共用**这份预算——v2.3.0 的实体段是在
+/// `buildInjection` 之后才拼上去的、完全不吃预算，最坏超出 `systemInjectMaxChars`。
+int injectionRoom(BrainConfig config, int baseSystemChars) {
+  final room = config.systemInjectMaxChars - baseSystemChars;
+  return room < 0 ? 0 : room;
+}
+
+/// 组装最终注入文本：实体段优先，易变注入用剩余预算。
+///
+/// - 只在**整行边界**裁剪（不切半句）；
+/// - 返回长度保证 `<= maxChars`（`maxChars <= 0` 时返回空串）；
+/// - 实体段与易变注入之间空一行（与原来的 `'$entitySection\n\n$injection'` 一致）。
+String composeInjection({
+  String entitySection = '',
+  String variableText = '',
+  required int maxChars,
+}) {
+  if (maxChars <= 0) return '';
+  final entity = _trimInjectionLines(entitySection.trim(), maxChars);
+  if (entity.isEmpty) return _trimInjectionLines(variableText.trim(), maxChars);
+  final room = maxChars - entity.length - 2;
+  if (room <= 0) return entity;
+  final variable = _trimInjectionLines(variableText.trim(), room);
+  return variable.isEmpty ? entity : '$entity\n\n$variable';
+}
+
+/// 把一段注入文本按整行裁到 [maxChars]；单行本身超长就整行丢弃（不切半句）。
+String _trimInjectionLines(String text, int maxChars) {
+  if (text.isEmpty || maxChars <= 0) return '';
+  if (text.length <= maxChars) return text;
+  final kept = <String>[];
+  for (final line in text.split('\n')) {
+    final next = kept.isEmpty ? line : '${kept.join('\n')}\n$line';
+    if (next.length > maxChars) break;
+    kept.add(line);
+  }
+  return kept.join('\n');
+}
