@@ -62,13 +62,23 @@ import 'widgets/markdown_view.dart';
 /// ));
 /// ```
 class ChatScreen extends ConsumerStatefulWidget {
-  const ChatScreen({super.key, required this.sessionId, this.initialTitle});
+  const ChatScreen({
+    super.key,
+    required this.sessionId,
+    this.initialTitle,
+    this.focusMessageId,
+  });
 
   /// 会话 id（由会话列表先 `createSession` 得到）。
   final String sessionId;
 
   /// 首帧占位标题（DB 读出来后以 DB 为准）。
   final String? initialTitle;
+
+  /// 要定位并高亮的消息 id（搜索结果点进来时用，v0.4.50）。
+  ///
+  /// 为空时按普通方式打开（贴到最新一条）。
+  final String? focusMessageId;
 
   @override
   ConsumerState<ChatScreen> createState() => _ChatScreenState();
@@ -95,6 +105,12 @@ class _ChatScreenState extends ConsumerState<ChatScreen> {
   /// 在 20 轮以上的会话上会明显掉帧。等贴到底的那一帧之后再置 true，只让
   /// **可见的**几条升级成完整排版。
   bool _richBodies = false;
+
+  /// 搜索命中要定位的消息（v0.4.50）。
+  final GlobalKey _focusKey = GlobalKey();
+  bool _focusHandled = false;
+  bool _focusFound = false;
+  String? _highlightMessageId;
 
   /// 是否自动跟随最新消息（用户一碰屏幕就停，回到最底部才恢复）。
   ///
@@ -1277,6 +1293,7 @@ class _ChatScreenState extends ConsumerState<ChatScreen> {
         onToast: _toast,
         showTail: isLast,
         rich: _richBodies,
+        highlighted: message.id == _highlightMessageId,
       ),
     );
   }
@@ -1289,7 +1306,53 @@ class _ChatScreenState extends ConsumerState<ChatScreen> {
 
     // 进会话第一次拿到消息时贴到底部（之前靠"最后一条可见即算底部"顺带完成，
     // 换成 extentAfter 判定后需要显式做一次，否则打开会话停在中段）。
-    if (!_didInitialPin && state.messages.isNotEmpty && !state.loading) {
+    // v0.4.50：搜索结果点进来 → 定位到命中的那条消息（并短暂高亮），
+    // 而不是像以前那样只打开会话、停在最新一条。
+    if (!_focusHandled &&
+        widget.focusMessageId != null &&
+        state.messages.isNotEmpty &&
+        !state.loading) {
+      _focusHandled = true;
+      final int index = state.messages.indexWhere(
+        (ChatMessage m) => m.id == widget.focusMessageId,
+      );
+      _focusFound = index >= 0;
+      if (_focusFound) {
+        // 命中消息放在窗口第 2 条：上面留一点上下文，下面仍可继续看。
+        _windowStart = (index - 1).clamp(0, state.messages.length);
+        _highlightMessageId = widget.focusMessageId;
+        // 等一帧再滚：这一帧先按纯文本排版，下一帧升级 Markdown，
+        // 80ms 后位置才稳定。
+        Timer(const Duration(milliseconds: 80), () {
+          if (!mounted) return;
+          final BuildContext? target = _focusKey.currentContext;
+          if (target != null) {
+            try {
+              unawaited(
+                Scrollable.ensureVisible(
+                  target,
+                  alignment: 0.25,
+                  duration: const Duration(milliseconds: 240),
+                  curve: Curves.easeOutCubic,
+                ),
+              );
+            } catch (_) {
+              // 页面已经离场/目标被重建：定位失败不影响正常打开。
+            }
+          }
+          Timer(const Duration(seconds: 2), () {
+            if (mounted && _highlightMessageId != null) {
+              setState(() => _highlightMessageId = null);
+            }
+          });
+        });
+      }
+    }
+
+    if (!_didInitialPin &&
+        state.messages.isNotEmpty &&
+        !state.loading &&
+        !(_focusHandled && _focusFound)) {
       _didInitialPin = true;
       WidgetsBinding.instance.addPostFrameCallback((_) {
         if (mounted) _pinToBottom();
@@ -1572,7 +1635,9 @@ class _ChatScreenState extends ConsumerState<ChatScreen> {
                   final messageIndex = from + index - (hasEarlier ? 1 : 0);
                   final message = state.messages[messageIndex];
                   return KeyedSubtree(
-                    key: ValueKey<String>(message.id),
+                    key: message.id == widget.focusMessageId
+                        ? _focusKey
+                        : ValueKey<String>(message.id),
                     child: _buildBubble(context, state, message, messageIndex),
                   );
                 },
@@ -1861,6 +1926,7 @@ class _MessageBubble extends StatelessWidget {
     this.onRegenerate,
     this.showTail = false,
     this.rich = true,
+    this.highlighted = false,
   });
 
   final ChatMessage message;
@@ -1875,6 +1941,9 @@ class _MessageBubble extends StatelessWidget {
 
   /// 首帧先纯文本、贴底后再升级 Markdown（见 [_AssistantBody.rich]）。
   final bool rich;
+
+  /// 是否是搜索命中要定位的那条（短暂底色高亮）。
+  final bool highlighted;
 
   @override
   Widget build(BuildContext context) {
@@ -2027,7 +2096,7 @@ class _MessageBubble extends StatelessWidget {
     // 左边框和整段文字会横向来回蹭（实测"输出时抖动"的一半来源）。
     // 结束后恢复按内容自适应（短回答仍是小气泡）。
     final bool streamingAssistant = !isUser && message.streaming;
-    final bubbleBlock = ConstrainedBox(
+    Widget bubbleBlock = ConstrainedBox(
       constraints: BoxConstraints(
         maxWidth: bubbleMax,
         minWidth: streamingAssistant
@@ -2036,6 +2105,16 @@ class _MessageBubble extends StatelessWidget {
       ),
       child: bubble,
     );
+    // 搜索定位命中：给气泡加一层淡底色，告诉用户「就是这条」。
+    if (highlighted) {
+      bubbleBlock = DecoratedBox(
+        decoration: BoxDecoration(
+          color: scheme.primary.withValues(alpha: 0.10),
+          borderRadius: radius,
+        ),
+        child: bubbleBlock,
+      );
+    }
 
     // 动作条：朗读 / 复制 / 重答 / 分支，图标 15、文字 12、图标↔文字 5、
     // 项间距 16、整行左缩进 30（SPEC §4.4）。
