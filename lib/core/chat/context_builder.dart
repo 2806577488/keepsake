@@ -35,6 +35,27 @@ const int kUnlimitedKeepRounds = 0;
 String contextBudgetLabel(int keepRounds) =>
     keepRounds <= 0 ? '上下文：不限制' : '上下文：最近 $keepRounds';
 
+/// 当前日期提示（v0.4.46）：把设备本地日期注入 system。
+///
+/// 模型的知识停在训练截止那天，很容易把「现在」当成 2025 年（或更早），
+/// 问「今年」时直接答错年份。这里只给**年月日 + 星期**，不给时分秒：
+/// 同一天内这行逐字节不变，前缀缓存不会被一分钟一次的时钟打断。
+String currentDateHint(DateTime now) {
+  const weekdays = <String>[
+    '星期一',
+    '星期二',
+    '星期三',
+    '星期四',
+    '星期五',
+    '星期六',
+    '星期日',
+  ];
+  final weekday = weekdays[(now.weekday - 1).clamp(0, 6)];
+  return '当前日期（设备本地时间）：${now.year}年${now.month}月${now.day}日 $weekday。'
+      '涉及「今天」「今年」「现在」「最新」时以此为准；'
+      '不要因为知识截止就假定现在是更早的年份。';
+}
+
 /// 给摘要正文加前缀；已带前缀/为空时原样返回/返回 null。
 String? contextSummary(String? summary) {
   final text = (summary ?? '').trim();
@@ -157,23 +178,30 @@ class ContextBuilder {
     this.keepRounds = kDefaultKeepRounds,
     this.systemPrompt,
     this.maxChars,
+    this.now,
   });
 
   final int keepRounds;
   final String? systemPrompt;
   final int? maxChars;
 
+  /// 读取「现在」的入口；null = 每次构建时取 [DateTime.now]。
+  /// 测试注入固定日期用，生产不用传。
+  final DateTime? now;
+
   /// 裁剪历史并组装 system 消息。
   ///
   /// - [history]：从旧到新的对话（含最新的 user 轮）；
   /// - [summary]：已有摘要（可带/不带前缀；空则用缓存/不注入）；
-  /// - [systemPrompt]：设置页的系统提示词（空则用 [kContextDefaultSystemPrompt]）。
+  /// - [systemPrompt]：设置页的系统提示词（空则用 [kContextDefaultSystemPrompt]）；
+  /// - [now]：注入「当前日期」用的时间，null = [DateTime.now]。
   ContextResult buildContext({
     required List<ChatTurn> history,
     String? summary,
     String? systemPrompt,
     int? keepRounds,
     int? maxChars,
+    DateTime? now,
   }) {
     final rounds = keepRounds ?? this.keepRounds;
     final limitChars = maxChars ?? this.maxChars;
@@ -243,7 +271,10 @@ class ContextBuilder {
     const String codeLayoutHint =
         '排版约束（重要）：聊天页的代码块横向滚动、不换行；代码每行请控制在 52 个半角字符以内'
         '（约 26 个汉字宽）。超出请主动断行，命令过长就拆成多条命令。';
-    final systemWithHint = '$baseSystem\n\n$codeLayoutHint';
+    // v0.4.46：设备本地日期接在固定文案之后、摘要之前——只按天变化，
+    // 同一天内 system 前缀逐字节稳定，仍能吃到 provider 的前缀缓存。
+    final dateHint = currentDateHint(now ?? this.now ?? DateTime.now());
+    final systemWithHint = '$baseSystem\n\n$codeLayoutHint\n\n$dateHint';
     final systemContent = summaryText == null
         ? systemWithHint
         : '$systemWithHint\n\n$summaryText';
