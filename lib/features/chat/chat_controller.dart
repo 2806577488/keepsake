@@ -48,6 +48,10 @@ import '../../core/chat/summarizer.dart';
 import '../../core/import/import_task.dart';
 import '../../core/providers.dart';
 import '../../core/search/search_config.dart';
+import '../../core/story/story_brain_port.dart';
+import '../../core/story/story_narrative.dart';
+import '../../core/story/story_session_meta.dart';
+import '../../core/story/story_store.dart';
 import '../../core/usage/usage_store.dart';
 
 // ---------------------------------------------------------------------------
@@ -1364,6 +1368,29 @@ class ChatController extends Notifier<ChatUiState> {
           view.toAttachment(sessionId: _sessionId, messageId: upToMessageId),
     ];
 
+    // ---- 文游（可选）：本会话是否叙事态（只读 story.json；插件关 → 零读取）----
+    //
+    // 叙事态 turn 的写入边界（v2）：**不写 brain**（不建默认角色卡、不结算事实反馈、
+    // 不处理实体焦点、不跑大脑注入的 recall 记账与后台整理）；只通过
+    // `StoryBrainPort` 只读绑定演员卡的 facts/episodes，并写文游自己的 story.json。
+    StoryStore? storyStore;
+    var narrativeTurn = false;
+    if (settings.storyModeEnabled) {
+      try {
+        final candidate = ref.read(storyStoreProvider);
+        if (candidate.enabled) {
+          storyStore = candidate;
+          final mark = await StorySessionMeta(
+            store: candidate,
+          ).markOf(_sessionId);
+          narrativeTurn = mark?.narrative ?? false;
+        }
+      } catch (_) {
+        storyStore = null;
+        narrativeTurn = false;
+      }
+    }
+
     // ---- 自带大脑：人格/情绪 + 工作记忆召回（失败静默，退化成普通聊天）----
     //
     // 关键：**注入内容必须放在最后一个 user 轮里，不能拼进 system**。
@@ -1392,8 +1419,12 @@ class ChatController extends Notifier<ChatUiState> {
       // v0.4.55（对齐审计 §5/§8）：**三层全关时不再建默认卡、也不写
       // `sessions.character_id`**。已有角色卡的人设/定义仍可注入——只读已有绑定，不创建。
       final CharacterRow? character = brainConfig.anyEnabled
-          ? await CharacterService(ref.read(databaseProvider))
-              .ensureForSession(_sessionId)
+          ? (narrativeTurn
+                // 叙事态：只读已有角色卡，**不建默认卡**（不写 sessions/characters）。
+                ? await _existingCharacterForSession()
+                : await CharacterService(
+                    ref.read(databaseProvider),
+                  ).ensureForSession(_sessionId))
           : await _existingCharacterForSession();
       if (character != null) {
         // v0.4.34：角色卡的人设**真的**进 system prompt。
@@ -1416,7 +1447,7 @@ class ChatController extends Notifier<ChatUiState> {
         var entitySection = '';
         // v2.3.2：本轮【当前对象】的实体 id —— `entity` 作用域的事实只有它命中才可见。
         var entityIds = const <String>[];
-        if (settings.memoryEnabled) {
+        if (settings.memoryEnabled && !narrativeTurn) {
           try {
             final entityStore = BrainEntityStore(ref.read(databaseProvider));
             final resolution = await entityStore.resolveForTurn(
@@ -1456,59 +1487,109 @@ class ChatController extends Notifier<ChatUiState> {
         final entityCost = entitySection.isEmpty ? 0 : entitySection.length + 2;
         // v2.3.4（P0a）：这一轮用户输入先结算「对上一轮注入事实的确认/否定」——
         // 只作用于上一轮真正注入过的事实，按会话隔离；识别不到信号也会清空待反馈列表。
-        try {
-          await ref.read(brainServiceProvider).observeFactFeedback(
-                sessionId: _sessionId,
-                text: _lastUserTextOf(history),
-              );
-        } catch (_) {
-          // 反馈计数失败不影响本轮对话
+        // 叙事态 turn **不写 brain**（不结算反馈），由文游只读端口接管记忆读取。
+        if (!narrativeTurn) {
+          try {
+            await ref.read(brainServiceProvider).observeFactFeedback(
+                  sessionId: _sessionId,
+                  text: _lastUserTextOf(history),
+                );
+          } catch (_) {
+            // 反馈计数失败不影响本轮对话
+          }
         }
-        final injection = await ref
-            .read(brainServiceProvider)
-            .buildInjection(
-              config: brainConfig,
-              characterId: character.id,
-              sessionId: _sessionId,
-              currentInput: _lastUserTextOf(history),
-              recentUserTexts: _recentUserTextsOf(history, 2),
-              recentMessageIds: _recentMessageIdsOf(
-                historyIds,
-                context.messages.length,
-              ),
-              // 实体段也吃预算：把它占的字符加进 base，buildInjection 只拿剩下的。
-              baseSystemChars: systemContent.length + entityCost,
-              // v2.3.2：当前对象实体 id（entity 作用域事实的可见性）。
-              entityIds: entityIds,
-              // v2.3.5：注入里常驻一行「当前角色：<角色名>」。
-              characterName: character.name,
-              // v2.3.6（P0.6）：能力档位 + 硬安全（规则/红线来自「专业规范」，每行一条）。
-              competenceDomain: kDefaultCompetenceDomain,
-              competenceRules: _competenceRulesOf(settings.specialtyRules),
-              irreversible: false,
-              turn: context.messages.length,
-            );
-        // 最终收口：实体段优先，易变注入按整行裁到剩余预算，保证总注入 <= 上限。
-        injectionText = composeInjection(
-          entitySection: entitySection,
-          variableText: injection.isEmpty ? '' : injection.text,
-          maxChars: injectionRoom(brainConfig, systemContent.length),
-        );
-        // v2.3.4：debug 时写一条 `recall-explain`（id/kind/score/conf/sourceKind），
-        // v2.3.6 增加 competence 段（domain/level/tier/requiresConfirm/hardChecks），
-        // 供离线核查"模型这轮看到的是哪几条、有多可信、按什么档位/命中哪些硬检查"。
-        if (settings.brainDebug) {
-          debugPrint(
-            'recall-explain ${jsonEncode(<String, Object?>{
-              'sessionId': _sessionId,
-              'items': injection.explain,
-              'competence': injection.competenceExplain,
-            })}',
+        if (narrativeTurn) {
+          // 叙事态：跳过大脑注入（它会写 recall 记账）；记忆由文游只读端口读。
+          injectionText = entitySection;
+        } else {
+          final injection = await ref
+              .read(brainServiceProvider)
+              .buildInjection(
+                config: brainConfig,
+                characterId: character.id,
+                sessionId: _sessionId,
+                currentInput: _lastUserTextOf(history),
+                recentUserTexts: _recentUserTextsOf(history, 2),
+                recentMessageIds: _recentMessageIdsOf(
+                  historyIds,
+                  context.messages.length,
+                ),
+                // 实体段也吃预算：把它占的字符加进 base，buildInjection 只拿剩下的。
+                baseSystemChars: systemContent.length + entityCost,
+                // v2.3.2：当前对象实体 id（entity 作用域事实的可见性）。
+                entityIds: entityIds,
+                // v2.3.5：注入里常驻一行「当前角色：<角色名>」。
+                characterName: character.name,
+                // v2.3.6（P0.6）：能力档位 + 硬安全（规则/红线来自「专业规范」，每行一条）。
+                competenceDomain: kDefaultCompetenceDomain,
+                competenceRules: _competenceRulesOf(settings.specialtyRules),
+                irreversible: false,
+                turn: context.messages.length,
+              );
+          // 最终收口：实体段优先，易变注入按整行裁到剩余预算，保证总注入 <= 上限。
+          injectionText = composeInjection(
+            entitySection: entitySection,
+            variableText: injection.isEmpty ? '' : injection.text,
+            maxChars: injectionRoom(brainConfig, systemContent.length),
           );
+          // v2.3.4：debug 时写一条 `recall-explain`（id/kind/score/conf/sourceKind），
+          // v2.3.6 增加 competence 段（domain/level/tier/requiresConfirm/hardChecks），
+          // 供离线核查"模型这轮看到的是哪几条、有多可信、按什么档位/命中哪些硬检查"。
+          if (settings.brainDebug) {
+            debugPrint(
+              'recall-explain ${jsonEncode(<String, Object?>{
+                'sessionId': _sessionId,
+                'items': injection.explain,
+                'competence': injection.competenceExplain,
+              })}',
+            );
+          }
         }
       }
     } catch (_) {
       // 大脑不可用时不影响对话：用原来的 system prompt。
+    }
+
+    // ---- 文游（可选）：叙事态在 brain 注入之后**追加**【文游·口吻】----
+    //
+    // - 只读：演员卡隔离域（普通角色卡 id）的 facts / recent episodes 走
+    //   `StoryBrainPort`；不写任何 brain 表/角色卡（上面的叙事态分支已跳过写路径）。
+    // - 写：只有文游自己的 story.json（4 类检查事件；turn 事件在落库后追加）。
+    // - work 态 / 插件关：`narrativeTurn == false` → 这里一行都不执行。
+    if (narrativeTurn && storyStore != null) {
+      try {
+        final offer = await buildStoryNarrativeOffer(
+          store: storyStore,
+          storyEnabled: true,
+          sessionId: _sessionId,
+          previousAssistantText: _lastAssistantTextOf(history),
+          previousUserText: _lastUserTextOf(history),
+          previousAssistantReplies: _recentAssistantTextsOf(history, 5),
+          portFactory: (String castId) => BrainStoreStoryPort(
+            store: BrainStore(ref.read(databaseProvider)),
+            characterId: castId,
+          ),
+        );
+        if (offer.hasInjection) {
+          injectionText = composeInjectionWithNarrative(
+            injectionText,
+            offer.text,
+          );
+        }
+        final triggered = <StoryVoiceCheck>[
+          for (final check in offer.checks)
+            if (check.triggered) check,
+        ];
+        if (triggered.isNotEmpty) {
+          await recordStoryNarrativeChecks(
+            store: storyStore,
+            sessionId: _sessionId,
+            checks: triggered,
+          );
+        }
+      } catch (_) {
+        // 文游不可用不影响聊天。
+      }
     }
 
     // 把易变注入挂到最后一轮 user 的开头（有注入才动，没注入时消息序列与原来一致）。
@@ -1612,6 +1693,31 @@ class ChatController extends Notifier<ChatUiState> {
     final previous = users.sublist(0, users.length - 1);
     if (previous.length <= count) return previous;
     return previous.sublist(previous.length - count);
+  }
+
+  /// 历史里最后一条 assistant 文本（文游口吻在线检查的「上一轮回复」）。
+  String _lastAssistantTextOf(List<ChatTurn> history) {
+    for (var i = history.length - 1; i >= 0; i--) {
+      if (!history[i].isUser) return history[i].content;
+    }
+    return '';
+  }
+
+  /// 历史里最近 [count] 条 assistant 文本（新→旧），自引检查用（不含最后一条）。
+  List<String> _recentAssistantTextsOf(List<ChatTurn> history, int count) {
+    final assistants = <String>[];
+    for (var i = history.length - 1; i >= 0; i--) {
+      if (!history[i].isUser && history[i].content.trim().isNotEmpty) {
+        assistants.add(history[i].content);
+        if (assistants.length > count + 1) break;
+      }
+    }
+    if (assistants.isEmpty) return const <String>[];
+    final older = assistants.length <= 1
+        ? const <String>[]
+        : assistants.sublist(1);
+    if (older.length <= count) return older;
+    return older.sublist(0, count);
   }
 
   /// v2.3.6（P0.6）：把「专业规范」按行拆成护栏用的规则/红线文本。
@@ -1814,6 +1920,7 @@ class ChatController extends Notifier<ChatUiState> {
     // 后台消化（情绪 / 人格 / 事实 / episode）：静默、不阻塞 UI。
     if (assistantId != null) {
       unawaited(_brainObserveTurn(assistantId, hadError: error));
+      unawaited(_storyObserveTurn(assistantId, hadError: error));
     }
   }
 
@@ -1860,6 +1967,20 @@ class ChatController extends Notifier<ChatUiState> {
       final settings = ref.read(settingsProvider);
       final config = _brainConfig(settings);
       if (!config.anyEnabled) return;
+      // 文游叙事态：这一轮**不写 brain**（文游自己的 turn/检查记在 story.json）。
+      if (settings.storyModeEnabled) {
+        try {
+          final storyStore = ref.read(storyStoreProvider);
+          if (storyStore.enabled &&
+              await StorySessionMeta(
+                store: storyStore,
+              ).isNarrative(_sessionId)) {
+            return;
+          }
+        } catch (_) {
+          // 文游读取失败按非叙事态处理（brain 照旧）。
+        }
+      }
       final assistantRow = _rowById(assistantId);
       if (assistantRow == null) return;
       final parent = _rowById(assistantRow.rootMessageId);
@@ -1931,6 +2052,36 @@ class ChatController extends Notifier<ChatUiState> {
       }
     } catch (_) {
       // 后台整理失败不影响聊天。
+    }
+  }
+
+  /// 文游叙事态的一轮落库后：只把 turn 追加到文游自己的 `story.json` events。
+  ///
+  /// - 插件关 / 非叙事态 / 存储关：零写入（`recordStoryNarrativeTurn` 内部再判一次）；
+  /// - **不写 brain**：与 [_brainObserveTurn] 相反，这里没有任何 brain 调用。
+  Future<void> _storyObserveTurn(
+    String assistantId, {
+    bool hadError = false,
+  }) async {
+    try {
+      if (_disposed || _sessionId.isEmpty) return;
+      final settings = ref.read(settingsProvider);
+      if (!settings.storyModeEnabled) return;
+      final storyStore = ref.read(storyStoreProvider);
+      if (!storyStore.enabled) return;
+      final assistantRow = _rowById(assistantId);
+      if (assistantRow == null) return;
+      final parent = _rowById(assistantRow.rootMessageId);
+      if (parent == null || parent.role != ChatRole.user) return;
+      await recordStoryNarrativeTurn(
+        store: storyStore,
+        sessionId: _sessionId,
+        userMessageId: parent.id,
+        assistantMessageId: assistantId,
+        hadError: hadError,
+      );
+    } catch (_) {
+      // 文游记录失败不影响聊天。
     }
   }
 
