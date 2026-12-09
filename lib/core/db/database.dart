@@ -461,23 +461,30 @@ class CharacterVersions extends Table {
   Set<Column<Object>> get primaryKey => <Column<Object>>{characterId, version};
 }
 
-/// 实体档案（患者 / 客户 / 项目 / 宠物）。
+/// 实体档案（患者 / 客户 / 项目 / 宠物 / 匿名病例）。
 @DataClassName('EntityRow')
 @TableIndex(name: 'entities_scope', columns: {#characterId, #name})
 @TableIndex(name: 'entities_updated', columns: {#characterId, #updatedAt})
+@TableIndex(name: 'entities_session', columns: {#kind, #sessionId})
 class Entities extends Table {
   TextColumn get id => text()();
 
   TextColumn get characterId => text().withDefault(const Constant(''))();
 
-  /// `patient` / `client` / `project` / `pet`。
+  /// `patient` / `client` / `project` / `pet` / `person` / `case`。
   TextColumn get kind => text().withDefault(const Constant('patient'))();
 
-  /// 归一化后的名字（`患者张三` → `张三`）。
+  /// 归一化后的名字（`患者张三` → `张三`；匿名病例则是症状锚，如 `头晕`）。
   TextColumn get name => text()();
 
   /// 别名 JSON 数组（同一个人被叫过的其他名字）。
   TextColumn get aliasesJson => text().withDefault(const Constant('[]'))();
+
+  /// v2.3.3 匿名病例：病例属于哪个**会话**（命名实体为 `NULL`）。
+  ///
+  /// 没有名字就没有可靠身份：同名症状在不同会话不会被复用成同一个病例，
+  /// 也不做跨会话自动合并（宁可两个各省，也不跨患者串味）。
+  TextColumn get sessionId => text().nullable()();
 
   DateTimeColumn get createdAt => dateTime().clientDefault(DateTime.now)();
 
@@ -580,7 +587,7 @@ class AppDatabase extends _$AppDatabase {
   factory AppDatabase.memory() => AppDatabase(NativeDatabase.memory());
 
   @override
-  int get schemaVersion => 6;
+  int get schemaVersion => 7;
 
   @override
   MigrationStrategy get migration => MigrationStrategy(
@@ -642,6 +649,11 @@ class AppDatabase extends _$AppDatabase {
             await m.createTable(entityFacts);
             await m.createTable(entityTurns);
             await m.createTable(brainWmState);
+          }
+          if (from < 7) {
+            // v6 → v7（v0.4.54，对齐 dsh-brain v2.3.3）：实体表加 `session_id` ——
+            // 匿名病例属于哪个会话（命名实体为 NULL）。旧数据全是命名实体，行为不变。
+            await _tryAddColumn(m, entities, entities.sessionId);
           }
           // 兜底：缺表/缺索引补齐。注意不能直接 `m.createAll()`：
           // 老库的索引已经存在，createAll 会再次 CREATE INDEX 报

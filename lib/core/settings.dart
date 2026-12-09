@@ -111,6 +111,8 @@ class Settings {
     this.memoryEnabled = true,
     this.moodEnabled = true,
     this.personaEnabled = true,
+    this.caseAnchorEnabled = true,
+    this.caseSymptomTerms = '',
   });
 
   const Settings.defaults() : this();
@@ -174,6 +176,16 @@ class Settings {
   /// 人格（注入「表达倾向」，并统计倾向）。
   final bool personaEnabled;
 
+  /// v2.3.3 匿名病例：用户不知道患者姓名时，按「症状 + 患者语境」在本会话建
+  /// 匿名病例（`未命名患者（病例 · 头晕）`）。`false` = 行为退回 v2.3.2。
+  final bool caseAnchorEnabled;
+
+  /// 病例症状锚词表（**换行 / 逗号 / 顿号分隔**；空串 = 用内置默认词表）。
+  ///
+  /// 领域不同的用户可以追加自己的症状词（如专科术语）；解析见
+  /// `brain_entities.dart` 的 `parseCaseSymptomTerms`。
+  final String caseSymptomTerms;
+
   /// 大脑是否至少有开关打开。
   bool get brainAnyEnabled => memoryEnabled || moodEnabled || personaEnabled;
 
@@ -207,6 +219,8 @@ class Settings {
     bool? memoryEnabled,
     bool? moodEnabled,
     bool? personaEnabled,
+    bool? caseAnchorEnabled,
+    String? caseSymptomTerms,
   }) {
     return Settings(
       systemPrompt: systemPrompt ?? this.systemPrompt,
@@ -228,6 +242,8 @@ class Settings {
       memoryEnabled: memoryEnabled ?? this.memoryEnabled,
       moodEnabled: moodEnabled ?? this.moodEnabled,
       personaEnabled: personaEnabled ?? this.personaEnabled,
+      caseAnchorEnabled: caseAnchorEnabled ?? this.caseAnchorEnabled,
+      caseSymptomTerms: caseSymptomTerms ?? this.caseSymptomTerms,
     );
   }
 
@@ -251,6 +267,8 @@ class Settings {
     'memory_enabled': memoryEnabled,
     'mood_enabled': moodEnabled,
     'persona_enabled': personaEnabled,
+    'case_anchor_enabled': caseAnchorEnabled,
+    'case_symptom_terms': caseSymptomTerms,
   };
 
   /// 容错解析：缺字段用默认值；snake/camel 都接受。
@@ -287,6 +305,10 @@ class Settings {
       memoryEnabled: _bool(json, 'memory_enabled', 'memoryEnabled') ?? true,
       moodEnabled: _bool(json, 'mood_enabled', 'moodEnabled') ?? true,
       personaEnabled: _bool(json, 'persona_enabled', 'personaEnabled') ?? true,
+      caseAnchorEnabled:
+          _bool(json, 'case_anchor_enabled', 'caseAnchorEnabled') ?? true,
+      caseSymptomTerms:
+          _str(json, 'case_symptom_terms', 'caseSymptomTerms') ?? '',
     );
   }
 
@@ -314,7 +336,9 @@ class Settings {
       other.ttsVoice == ttsVoice &&
       other.memoryEnabled == memoryEnabled &&
       other.moodEnabled == moodEnabled &&
-      other.personaEnabled == personaEnabled;
+      other.personaEnabled == personaEnabled &&
+      other.caseAnchorEnabled == caseAnchorEnabled &&
+      other.caseSymptomTerms == caseSymptomTerms;
 
   @override
   int get hashCode => Object.hash(
@@ -336,6 +360,8 @@ class Settings {
     memoryEnabled,
     moodEnabled,
     personaEnabled,
+    caseAnchorEnabled,
+    caseSymptomTerms,
   );
 
   @override
@@ -345,7 +371,7 @@ class Settings {
       'thinking=${thinkingLevel.wireName}, search=$searchEnabled, '
       'theme=${themeMode.name}, skin=$skinId, brain='
       '${memoryEnabled ? 'm' : '-'}${moodEnabled ? 'o' : '-'}'
-      '${personaEnabled ? 'p' : '-'})';
+      '${personaEnabled ? 'p' : '-'}, case=$caseAnchorEnabled)';
 }
 
 // ---------------------------------------------------------------------------
@@ -425,6 +451,8 @@ class SettingsStore extends ChangeNotifier {
     bool? memoryEnabled,
     bool? moodEnabled,
     bool? personaEnabled,
+    bool? caseAnchorEnabled,
+    String? caseSymptomTerms,
   }) => update(
     _value.copyWith(
       systemPrompt: systemPrompt,
@@ -445,6 +473,8 @@ class SettingsStore extends ChangeNotifier {
       memoryEnabled: memoryEnabled,
       moodEnabled: moodEnabled,
       personaEnabled: personaEnabled,
+      caseAnchorEnabled: caseAnchorEnabled,
+      caseSymptomTerms: caseSymptomTerms,
     ),
   );
 
@@ -548,6 +578,14 @@ class SettingsController extends Notifier<Settings> {
   /// 人格开关。
   Future<void> setPersonaEnabled(bool enabled) =>
       store.patch(personaEnabled: enabled);
+
+  /// v2.3.3 匿名病例开关（关掉 = 行为退回 v2.3.2，不建任何病例）。
+  Future<void> setCaseAnchorEnabled(bool enabled) =>
+      store.patch(caseAnchorEnabled: enabled);
+
+  /// v2.3.3 病例症状词表（换行/逗号分隔；空串 = 用内置默认词表）。
+  Future<void> setCaseSymptomTerms(String value) =>
+      store.patch(caseSymptomTerms: value.trim());
 
   Future<void> reset() => store.reset();
 }

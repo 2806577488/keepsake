@@ -83,6 +83,100 @@ const List<String> _compoundSurnames = <String>[
 /// 名字长度上限（汉字/字母都算一个字符）。
 const int _maxNameChars = 12;
 
+// ---------------------------------------------------------------------------
+// v2.3.3 匿名病例：没有名字，也能把"这个人"和"那个人"分开
+// ---------------------------------------------------------------------------
+
+/// **通用症状词表**（对齐 dsh-brain v2.3.3 的 `CASE_SYMPTOM_TERMS`）。
+///
+/// 真实使用里用户通常不知道患者姓名（「这个病人头晕三天」），所以对象不能只靠名字
+/// 识别。这里只用通用症状词，不绑定任何科室；设置页可以追加/覆盖（见
+/// `BrainConfig.caseSymptomTerms` 与 `parseCaseSymptomTerms`）。
+const List<String> kCaseSymptomTerms = <String>[
+  '头晕', '头痛', '头疼', '偏头痛', '眩晕', '咳嗽', '咳痰', '发烧', '发热', '低烧', '高烧',
+  '咽痛', '嗓子疼', '鼻塞', '流鼻涕', '胃胀', '胃痛', '腹胀', '腹痛', '腹泻', '便秘',
+  '恶心', '呕吐', '反酸', '烧心', '食欲不振', '失眠', '多梦', '嗜睡', '乏力', '疲劳',
+  '胸闷', '心悸', '心慌', '气短', '气喘', '腰痛', '腿麻', '关节痛', '水肿', '口干', '口苦',
+  '盗汗', '怕冷', '出汗', '皮疹', '瘙痒', '过敏', '月经', '痛经', '白带', '尿频', '尿痛', '便血',
+];
+
+/// 患者语境词（出现这些才算「在说某个患者」，而不是用户自己）。
+final RegExp _caseContextPattern = RegExp(
+  r'患者|病人|病号|这位|那位|对方|他|她|复诊|来看|又来|主诉|病例|一例',
+);
+
+/// 强语境词（有它就不怕句首是「我」：`我复诊的病人头晕` 仍算患者）。
+final RegExp _caseStrongContextPattern = RegExp(r'患者|病人|病号|复诊|主诉|病例');
+
+/// 显式换人（`另一个病人` / `换个病人` / `下一位`…）→ 同会话再建一个病例。
+final RegExp _caseSwitchPattern = RegExp(
+  r'另一个|换个|换一个|下一个|下一位|又来一个|新病人|另一位|又一例|再看一个',
+);
+
+/// 句首自称（`我`/`咱`/`本人`）：没有强语境词时，这是用户自己的症状，不建病例。
+final RegExp _caseSelfPattern = RegExp(r'^\s*(我|咱|本人)');
+
+/// 病例锚（纯函数的返回值）。
+class CaseAnchor {
+  const CaseAnchor({required this.anchor, this.switched = false});
+
+  /// 症状锚（取命中的**最长**症状词，更具体也更稳定）。
+  final String anchor;
+
+  /// 是否命中显式换人词（`另一个`/`换个`…）。
+  final bool switched;
+
+  @override
+  String toString() => 'CaseAnchor($anchor, switched=$switched)';
+}
+
+/// 从一条用户消息里抽「病例锚」（对齐 dsh-brain v2.3.3 的 `extractCaseAnchor`）。
+///
+/// 规则（宁缺毋滥，全部满足才建）：
+///   1. 命中至少一个症状词；
+///   2. 出现患者语境词；
+///   3. 句首是「我/咱/本人」且没有强语境词 → 用户自己的症状，返回 null；
+///   4. 锚点取最长的症状词，并标记是否显式换人。
+///
+/// [symptomTerms] 默认用 [kCaseSymptomTerms]；设置里可改（领域词表）。
+CaseAnchor? extractCaseAnchor(
+  String? text, {
+  List<String> symptomTerms = kCaseSymptomTerms,
+}) {
+  final source = text ?? '';
+  if (source.trim().isEmpty) return null;
+  final symptoms = <String>[
+    for (final term in symptomTerms)
+      if (term.isNotEmpty && source.contains(term)) term,
+  ];
+  if (symptoms.isEmpty) return null;
+  if (!_caseContextPattern.hasMatch(source)) return null;
+  final strong = _caseStrongContextPattern.hasMatch(source);
+  if (!strong && _caseSelfPattern.hasMatch(source)) return null;
+  symptoms.sort((left, right) => right.length.compareTo(left.length));
+  return CaseAnchor(
+    anchor: symptoms.first,
+    switched: _caseSwitchPattern.hasMatch(source),
+  );
+}
+
+/// 解析设置里的自定义症状词表（换行 / 逗号 / 顿号 / 分号 / 空白分隔）。
+///
+/// 空输入回落到 [kCaseSymptomTerms]（默认词表）。
+List<String> parseCaseSymptomTerms(String? raw) {
+  final text = (raw ?? '').trim();
+  if (text.isEmpty) return kCaseSymptomTerms;
+  final parts = <String>[];
+  final seen = <String>{};
+  for (final part in text.split(RegExp(r'[\n,，、;；\s]+'))) {
+    final term = part.trim();
+    if (term.isEmpty || !seen.add(term)) continue;
+    parts.add(term);
+  }
+  return parts.isEmpty ? kCaseSymptomTerms : List<String>.unmodifiable(parts);
+}
+
+
 /// 把文本压成一行（用于事实/片段展示）。
 String flattenText(String? text, {int maxChars = 120}) {
   final flat = (text ?? '').replaceAll(RegExp(r'\s+'), ' ').trim();
@@ -252,6 +346,9 @@ String kindLabelOf(String kind) {
       return '宠物';
     case 'person':
       return '人物';
+    // v2.3.3：没有名字、按「症状 + 患者语境」建的匿名病例。
+    case 'case':
+      return '病例';
     default:
       return '对象';
   }
@@ -262,12 +359,17 @@ class EntityProfileView {
   const EntityProfileView({
     required this.name,
     required this.kindLabel,
+    this.kind = 'person',
     this.facts = const <EntityFactView>[],
     this.turns = const <EntityTurnView>[],
   });
 
   final String name;
   final String kindLabel;
+
+  /// 原始 kind（`patient` / `case`…）：渲染需要区分匿名病例的抬头。
+  final String kind;
+
   final List<EntityFactView> facts;
   final List<EntityTurnView> turns;
 }
@@ -333,7 +435,12 @@ String renderEntitySection(
         '- ${_shortDate(turn.at)}聊到：${flattenText(turn.text, maxChars: 70)}',
     ];
     if (factLines.isEmpty && turnLines.isEmpty) continue;
-    lines.add('【当前对象 · ${profile.name}（${profile.kindLabel}）】');
+    // v2.3.3：匿名病例显示成「未命名患者（病例 · 头晕）」，而不是把症状当人名。
+    lines.add(
+      profile.kind == 'case'
+          ? '【当前对象 · 未命名患者（病例 · ${profile.name}）】'
+          : '【当前对象 · ${profile.name}（${profile.kindLabel}）】',
+    );
     lines.addAll(factLines);
     lines.addAll(turnLines);
     lines.add('');

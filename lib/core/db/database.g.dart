@@ -7019,6 +7019,17 @@ class $EntitiesTable extends Entities
     requiredDuringInsert: false,
     defaultValue: const Constant('[]'),
   );
+  static const VerificationMeta _sessionIdMeta = const VerificationMeta(
+    'sessionId',
+  );
+  @override
+  late final GeneratedColumn<String> sessionId = GeneratedColumn<String>(
+    'session_id',
+    aliasedName,
+    true,
+    type: DriftSqlType.string,
+    requiredDuringInsert: false,
+  );
   static const VerificationMeta _createdAtMeta = const VerificationMeta(
     'createdAt',
   );
@@ -7061,6 +7072,7 @@ class $EntitiesTable extends Entities
     kind,
     name,
     aliasesJson,
+    sessionId,
     createdAt,
     updatedAt,
     lastSeenAt,
@@ -7114,6 +7126,12 @@ class $EntitiesTable extends Entities
         ),
       );
     }
+    if (data.containsKey('session_id')) {
+      context.handle(
+        _sessionIdMeta,
+        sessionId.isAcceptableOrUnknown(data['session_id']!, _sessionIdMeta),
+      );
+    }
     if (data.containsKey('created_at')) {
       context.handle(
         _createdAtMeta,
@@ -7164,6 +7182,10 @@ class $EntitiesTable extends Entities
         DriftSqlType.string,
         data['${effectivePrefix}aliases_json'],
       )!,
+      sessionId: attachedDatabase.typeMapping.read(
+        DriftSqlType.string,
+        data['${effectivePrefix}session_id'],
+      ),
       createdAt: attachedDatabase.typeMapping.read(
         DriftSqlType.dateTime,
         data['${effectivePrefix}created_at'],
@@ -7189,14 +7211,20 @@ class EntityRow extends DataClass implements Insertable<EntityRow> {
   final String id;
   final String characterId;
 
-  /// `patient` / `client` / `project` / `pet`。
+  /// `patient` / `client` / `project` / `pet` / `person` / `case`。
   final String kind;
 
-  /// 归一化后的名字（`患者张三` → `张三`）。
+  /// 归一化后的名字（`患者张三` → `张三`；匿名病例则是症状锚，如 `头晕`）。
   final String name;
 
   /// 别名 JSON 数组（同一个人被叫过的其他名字）。
   final String aliasesJson;
+
+  /// v2.3.3 匿名病例：病例属于哪个**会话**（命名实体为 `NULL`）。
+  ///
+  /// 没有名字就没有可靠身份：同名症状在不同会话不会被复用成同一个病例，
+  /// 也不做跨会话自动合并（宁可两个各省，也不跨患者串味）。
+  final String? sessionId;
   final DateTime createdAt;
   final DateTime updatedAt;
   final DateTime? lastSeenAt;
@@ -7206,6 +7234,7 @@ class EntityRow extends DataClass implements Insertable<EntityRow> {
     required this.kind,
     required this.name,
     required this.aliasesJson,
+    this.sessionId,
     required this.createdAt,
     required this.updatedAt,
     this.lastSeenAt,
@@ -7218,6 +7247,9 @@ class EntityRow extends DataClass implements Insertable<EntityRow> {
     map['kind'] = Variable<String>(kind);
     map['name'] = Variable<String>(name);
     map['aliases_json'] = Variable<String>(aliasesJson);
+    if (!nullToAbsent || sessionId != null) {
+      map['session_id'] = Variable<String>(sessionId);
+    }
     map['created_at'] = Variable<DateTime>(createdAt);
     map['updated_at'] = Variable<DateTime>(updatedAt);
     if (!nullToAbsent || lastSeenAt != null) {
@@ -7233,6 +7265,9 @@ class EntityRow extends DataClass implements Insertable<EntityRow> {
       kind: Value(kind),
       name: Value(name),
       aliasesJson: Value(aliasesJson),
+      sessionId: sessionId == null && nullToAbsent
+          ? const Value.absent()
+          : Value(sessionId),
       createdAt: Value(createdAt),
       updatedAt: Value(updatedAt),
       lastSeenAt: lastSeenAt == null && nullToAbsent
@@ -7252,6 +7287,7 @@ class EntityRow extends DataClass implements Insertable<EntityRow> {
       kind: serializer.fromJson<String>(json['kind']),
       name: serializer.fromJson<String>(json['name']),
       aliasesJson: serializer.fromJson<String>(json['aliasesJson']),
+      sessionId: serializer.fromJson<String?>(json['sessionId']),
       createdAt: serializer.fromJson<DateTime>(json['createdAt']),
       updatedAt: serializer.fromJson<DateTime>(json['updatedAt']),
       lastSeenAt: serializer.fromJson<DateTime?>(json['lastSeenAt']),
@@ -7266,6 +7302,7 @@ class EntityRow extends DataClass implements Insertable<EntityRow> {
       'kind': serializer.toJson<String>(kind),
       'name': serializer.toJson<String>(name),
       'aliasesJson': serializer.toJson<String>(aliasesJson),
+      'sessionId': serializer.toJson<String?>(sessionId),
       'createdAt': serializer.toJson<DateTime>(createdAt),
       'updatedAt': serializer.toJson<DateTime>(updatedAt),
       'lastSeenAt': serializer.toJson<DateTime?>(lastSeenAt),
@@ -7278,6 +7315,7 @@ class EntityRow extends DataClass implements Insertable<EntityRow> {
     String? kind,
     String? name,
     String? aliasesJson,
+    Value<String?> sessionId = const Value.absent(),
     DateTime? createdAt,
     DateTime? updatedAt,
     Value<DateTime?> lastSeenAt = const Value.absent(),
@@ -7287,6 +7325,7 @@ class EntityRow extends DataClass implements Insertable<EntityRow> {
     kind: kind ?? this.kind,
     name: name ?? this.name,
     aliasesJson: aliasesJson ?? this.aliasesJson,
+    sessionId: sessionId.present ? sessionId.value : this.sessionId,
     createdAt: createdAt ?? this.createdAt,
     updatedAt: updatedAt ?? this.updatedAt,
     lastSeenAt: lastSeenAt.present ? lastSeenAt.value : this.lastSeenAt,
@@ -7302,6 +7341,7 @@ class EntityRow extends DataClass implements Insertable<EntityRow> {
       aliasesJson: data.aliasesJson.present
           ? data.aliasesJson.value
           : this.aliasesJson,
+      sessionId: data.sessionId.present ? data.sessionId.value : this.sessionId,
       createdAt: data.createdAt.present ? data.createdAt.value : this.createdAt,
       updatedAt: data.updatedAt.present ? data.updatedAt.value : this.updatedAt,
       lastSeenAt: data.lastSeenAt.present
@@ -7318,6 +7358,7 @@ class EntityRow extends DataClass implements Insertable<EntityRow> {
           ..write('kind: $kind, ')
           ..write('name: $name, ')
           ..write('aliasesJson: $aliasesJson, ')
+          ..write('sessionId: $sessionId, ')
           ..write('createdAt: $createdAt, ')
           ..write('updatedAt: $updatedAt, ')
           ..write('lastSeenAt: $lastSeenAt')
@@ -7332,6 +7373,7 @@ class EntityRow extends DataClass implements Insertable<EntityRow> {
     kind,
     name,
     aliasesJson,
+    sessionId,
     createdAt,
     updatedAt,
     lastSeenAt,
@@ -7345,6 +7387,7 @@ class EntityRow extends DataClass implements Insertable<EntityRow> {
           other.kind == this.kind &&
           other.name == this.name &&
           other.aliasesJson == this.aliasesJson &&
+          other.sessionId == this.sessionId &&
           other.createdAt == this.createdAt &&
           other.updatedAt == this.updatedAt &&
           other.lastSeenAt == this.lastSeenAt);
@@ -7356,6 +7399,7 @@ class EntitiesCompanion extends UpdateCompanion<EntityRow> {
   final Value<String> kind;
   final Value<String> name;
   final Value<String> aliasesJson;
+  final Value<String?> sessionId;
   final Value<DateTime> createdAt;
   final Value<DateTime> updatedAt;
   final Value<DateTime?> lastSeenAt;
@@ -7366,6 +7410,7 @@ class EntitiesCompanion extends UpdateCompanion<EntityRow> {
     this.kind = const Value.absent(),
     this.name = const Value.absent(),
     this.aliasesJson = const Value.absent(),
+    this.sessionId = const Value.absent(),
     this.createdAt = const Value.absent(),
     this.updatedAt = const Value.absent(),
     this.lastSeenAt = const Value.absent(),
@@ -7377,6 +7422,7 @@ class EntitiesCompanion extends UpdateCompanion<EntityRow> {
     this.kind = const Value.absent(),
     required String name,
     this.aliasesJson = const Value.absent(),
+    this.sessionId = const Value.absent(),
     this.createdAt = const Value.absent(),
     this.updatedAt = const Value.absent(),
     this.lastSeenAt = const Value.absent(),
@@ -7389,6 +7435,7 @@ class EntitiesCompanion extends UpdateCompanion<EntityRow> {
     Expression<String>? kind,
     Expression<String>? name,
     Expression<String>? aliasesJson,
+    Expression<String>? sessionId,
     Expression<DateTime>? createdAt,
     Expression<DateTime>? updatedAt,
     Expression<DateTime>? lastSeenAt,
@@ -7400,6 +7447,7 @@ class EntitiesCompanion extends UpdateCompanion<EntityRow> {
       if (kind != null) 'kind': kind,
       if (name != null) 'name': name,
       if (aliasesJson != null) 'aliases_json': aliasesJson,
+      if (sessionId != null) 'session_id': sessionId,
       if (createdAt != null) 'created_at': createdAt,
       if (updatedAt != null) 'updated_at': updatedAt,
       if (lastSeenAt != null) 'last_seen_at': lastSeenAt,
@@ -7413,6 +7461,7 @@ class EntitiesCompanion extends UpdateCompanion<EntityRow> {
     Value<String>? kind,
     Value<String>? name,
     Value<String>? aliasesJson,
+    Value<String?>? sessionId,
     Value<DateTime>? createdAt,
     Value<DateTime>? updatedAt,
     Value<DateTime?>? lastSeenAt,
@@ -7424,6 +7473,7 @@ class EntitiesCompanion extends UpdateCompanion<EntityRow> {
       kind: kind ?? this.kind,
       name: name ?? this.name,
       aliasesJson: aliasesJson ?? this.aliasesJson,
+      sessionId: sessionId ?? this.sessionId,
       createdAt: createdAt ?? this.createdAt,
       updatedAt: updatedAt ?? this.updatedAt,
       lastSeenAt: lastSeenAt ?? this.lastSeenAt,
@@ -7449,6 +7499,9 @@ class EntitiesCompanion extends UpdateCompanion<EntityRow> {
     if (aliasesJson.present) {
       map['aliases_json'] = Variable<String>(aliasesJson.value);
     }
+    if (sessionId.present) {
+      map['session_id'] = Variable<String>(sessionId.value);
+    }
     if (createdAt.present) {
       map['created_at'] = Variable<DateTime>(createdAt.value);
     }
@@ -7472,6 +7525,7 @@ class EntitiesCompanion extends UpdateCompanion<EntityRow> {
           ..write('kind: $kind, ')
           ..write('name: $name, ')
           ..write('aliasesJson: $aliasesJson, ')
+          ..write('sessionId: $sessionId, ')
           ..write('createdAt: $createdAt, ')
           ..write('updatedAt: $updatedAt, ')
           ..write('lastSeenAt: $lastSeenAt, ')
@@ -8640,6 +8694,10 @@ abstract class _$AppDatabase extends GeneratedDatabase {
     'entities_updated',
     'CREATE INDEX entities_updated ON entities (character_id, updated_at)',
   );
+  late final Index entitiesSession = Index(
+    'entities_session',
+    'CREATE INDEX entities_session ON entities (kind, session_id)',
+  );
   late final Index entityFactsScope = Index(
     'entity_facts_scope',
     'CREATE INDEX entity_facts_scope ON entity_facts (entity_id, created_at)',
@@ -8680,6 +8738,7 @@ abstract class _$AppDatabase extends GeneratedDatabase {
     characterVersionsAt,
     entitiesScope,
     entitiesUpdated,
+    entitiesSession,
     entityFactsScope,
     entityTurnsScope,
   ];
@@ -12525,6 +12584,7 @@ typedef $$EntitiesTableCreateCompanionBuilder = EntitiesCompanion Function({
   Value<String> kind,
   required String name,
   Value<String> aliasesJson,
+  Value<String?> sessionId,
   Value<DateTime> createdAt,
   Value<DateTime> updatedAt,
   Value<DateTime?> lastSeenAt,
@@ -12536,6 +12596,7 @@ typedef $$EntitiesTableUpdateCompanionBuilder = EntitiesCompanion Function({
   Value<String> kind,
   Value<String> name,
   Value<String> aliasesJson,
+  Value<String?> sessionId,
   Value<DateTime> createdAt,
   Value<DateTime> updatedAt,
   Value<DateTime?> lastSeenAt,
@@ -12573,6 +12634,11 @@ class $$EntitiesTableFilterComposer
 
   ColumnFilters<String> get aliasesJson => $composableBuilder(
     column: $table.aliasesJson,
+    builder: (column) => ColumnFilters(column),
+  );
+
+  ColumnFilters<String> get sessionId => $composableBuilder(
+    column: $table.sessionId,
     builder: (column) => ColumnFilters(column),
   );
 
@@ -12626,6 +12692,11 @@ class $$EntitiesTableOrderingComposer
     builder: (column) => ColumnOrderings(column),
   );
 
+  ColumnOrderings<String> get sessionId => $composableBuilder(
+    column: $table.sessionId,
+    builder: (column) => ColumnOrderings(column),
+  );
+
   ColumnOrderings<DateTime> get createdAt => $composableBuilder(
     column: $table.createdAt,
     builder: (column) => ColumnOrderings(column),
@@ -12669,6 +12740,9 @@ class $$EntitiesTableAnnotationComposer
     column: $table.aliasesJson,
     builder: (column) => column,
   );
+
+  GeneratedColumn<String> get sessionId =>
+      $composableBuilder(column: $table.sessionId, builder: (column) => column);
 
   GeneratedColumn<DateTime> get createdAt =>
       $composableBuilder(column: $table.createdAt, builder: (column) => column);
@@ -12715,6 +12789,7 @@ class $$EntitiesTableTableManager
                 Value<String> kind = const Value.absent(),
                 Value<String> name = const Value.absent(),
                 Value<String> aliasesJson = const Value.absent(),
+                Value<String?> sessionId = const Value.absent(),
                 Value<DateTime> createdAt = const Value.absent(),
                 Value<DateTime> updatedAt = const Value.absent(),
                 Value<DateTime?> lastSeenAt = const Value.absent(),
@@ -12725,6 +12800,7 @@ class $$EntitiesTableTableManager
                 kind: kind,
                 name: name,
                 aliasesJson: aliasesJson,
+                sessionId: sessionId,
                 createdAt: createdAt,
                 updatedAt: updatedAt,
                 lastSeenAt: lastSeenAt,
@@ -12737,6 +12813,7 @@ class $$EntitiesTableTableManager
                 Value<String> kind = const Value.absent(),
                 required String name,
                 Value<String> aliasesJson = const Value.absent(),
+                Value<String?> sessionId = const Value.absent(),
                 Value<DateTime> createdAt = const Value.absent(),
                 Value<DateTime> updatedAt = const Value.absent(),
                 Value<DateTime?> lastSeenAt = const Value.absent(),
@@ -12747,6 +12824,7 @@ class $$EntitiesTableTableManager
                 kind: kind,
                 name: name,
                 aliasesJson: aliasesJson,
+                sessionId: sessionId,
                 createdAt: createdAt,
                 updatedAt: updatedAt,
                 lastSeenAt: lastSeenAt,

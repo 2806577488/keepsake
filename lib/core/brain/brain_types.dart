@@ -11,6 +11,8 @@
 /// 本文件只放常量、数据模型和纯函数，方便单测直接调用（不碰 Flutter 绑定）。
 library;
 
+import 'brain_entities.dart' show kCaseSymptomTerms;
+
 // ---------------------------------------------------------------------------
 // 默认预算 / 阈值（设置页只暴露三个开关，细项用这里的默认值）
 // ---------------------------------------------------------------------------
@@ -218,6 +220,8 @@ class BrainConfig {
     this.recallTurnLimit = kRecallTurnLimit,
     this.recallFactLimit = kRecallFactLimit,
     this.recallEpisodeLimit = kRecallEpisodeLimit,
+    this.caseAnchorEnabled = true,
+    this.caseSymptomTerms = kCaseSymptomTerms,
   });
 
   /// 记忆与回忆（关掉后退化成普通聊天，也不做后台整理）。
@@ -245,6 +249,12 @@ class BrainConfig {
   final int recallFactLimit;
   final int recallEpisodeLimit;
 
+  /// v2.3.3 匿名病例开关：`false` 时行为与 v2.3.2 完全一致（不建病例、不注入）。
+  final bool caseAnchorEnabled;
+
+  /// 病例症状锚词表（默认 [kCaseSymptomTerms]，设置页可改）。
+  final List<String> caseSymptomTerms;
+
   bool get anyEnabled => memoryEnabled || moodEnabled || personaEnabled;
 
   BrainConfig copyWith({
@@ -258,6 +268,8 @@ class BrainConfig {
     int? recallTurnLimit,
     int? recallFactLimit,
     int? recallEpisodeLimit,
+    bool? caseAnchorEnabled,
+    List<String>? caseSymptomTerms,
   }) =>
       BrainConfig(
         memoryEnabled: memoryEnabled ?? this.memoryEnabled,
@@ -271,13 +283,15 @@ class BrainConfig {
         recallTurnLimit: recallTurnLimit ?? this.recallTurnLimit,
         recallFactLimit: recallFactLimit ?? this.recallFactLimit,
         recallEpisodeLimit: recallEpisodeLimit ?? this.recallEpisodeLimit,
+        caseAnchorEnabled: caseAnchorEnabled ?? this.caseAnchorEnabled,
+        caseSymptomTerms: caseSymptomTerms ?? this.caseSymptomTerms,
       );
 
   @override
   String toString() =>
       'BrainConfig(memory=$memoryEnabled, mood=$moodEnabled, '
       'persona=$personaEnabled, every=$consolidateEveryTurns, '
-      'recall=$recallMaxChars)';
+      'recall=$recallMaxChars, case=$caseAnchorEnabled)';
 }
 
 // ---------------------------------------------------------------------------
