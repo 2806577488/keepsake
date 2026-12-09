@@ -34,6 +34,7 @@ import '../../core/brain/brain_service.dart';
 import '../../core/brain/brain_store.dart';
 import '../../core/brain/brain_types.dart';
 import '../../core/brain/brain_character.dart';
+import '../../core/brain/brain_competence.dart';
 import '../../core/brain/brain_entities.dart';
 import '../../core/brain/brain_entity_extract.dart';
 import '../../core/brain/brain_entities_store.dart';
@@ -1481,6 +1482,11 @@ class ChatController extends Notifier<ChatUiState> {
               entityIds: entityIds,
               // v2.3.5：注入里常驻一行「当前角色：<角色名>」。
               characterName: character.name,
+              // v2.3.6（P0.6）：能力档位 + 硬安全（规则/红线来自「专业规范」，每行一条）。
+              competenceDomain: kDefaultCompetenceDomain,
+              competenceRules: _competenceRulesOf(settings.specialtyRules),
+              irreversible: false,
+              turn: context.messages.length,
             );
         // 最终收口：实体段优先，易变注入按整行裁到剩余预算，保证总注入 <= 上限。
         injectionText = composeInjection(
@@ -1489,12 +1495,14 @@ class ChatController extends Notifier<ChatUiState> {
           maxChars: injectionRoom(brainConfig, systemContent.length),
         );
         // v2.3.4：debug 时写一条 `recall-explain`（id/kind/score/conf/sourceKind），
-        // 供离线核查"模型这轮看到的是哪几条、有多可信"；不做运行时自改。
-        if (settings.brainDebug && injection.explain.isNotEmpty) {
+        // v2.3.6 增加 competence 段（domain/level/tier/requiresConfirm/hardChecks），
+        // 供离线核查"模型这轮看到的是哪几条、有多可信、按什么档位/命中哪些硬检查"。
+        if (settings.brainDebug) {
           debugPrint(
             'recall-explain ${jsonEncode(<String, Object?>{
               'sessionId': _sessionId,
               'items': injection.explain,
+              'competence': injection.competenceExplain,
             })}',
           );
         }
@@ -1604,6 +1612,19 @@ class ChatController extends Notifier<ChatUiState> {
     final previous = users.sublist(0, users.length - 1);
     if (previous.length <= count) return previous;
     return previous.sublist(previous.length - count);
+  }
+
+  /// v2.3.6（P0.6）：把「专业规范」按行拆成护栏用的规则/红线文本。
+  ///
+  /// App 暂无域角色配置：所有规则都在同一个默认域（`general`）下；
+  /// 空行/超短行忽略，最多 60 条（防止整段长文拖慢正则评估）。
+  List<String> _competenceRulesOf(String specialtyRules) {
+    final rules = <String>[
+      for (final line in specialtyRules.split('\n'))
+        if (line.trim().length >= 2) line.trim(),
+    ];
+    if (rules.length <= 60) return rules;
+    return rules.sublist(0, 60);
   }
 
   /// 本轮上下文里保留的消息 id（这些不再参与召回，避免和上下文重复）。

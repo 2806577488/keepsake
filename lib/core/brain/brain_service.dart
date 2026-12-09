@@ -14,6 +14,7 @@ import 'package:drift/drift.dart' show OrderingTerm;
 
 import '../db/database.dart';
 import '../providers.dart' show databaseProvider;
+import 'brain_competence.dart';
 import 'brain_store.dart';
 import 'brain_entities_store.dart';
 import 'brain_types.dart';
@@ -46,8 +47,18 @@ class BrainService {
 
   BrainStore get _store => BrainStore(_db);
 
+  /// v2.3.6（P0.6）：能力档案 K + 护栏日志（**用户级**，不按角色卡）。
+  CompetenceStore get _competence => CompetenceStore(_db);
+
   /// 实体层：对象档案 / 关联原文 / 表意识槽位（v0.4.35）。
   BrainEntityStore get _entities => BrainEntityStore(_db);
+
+  /// 红线触发词（与 `brain_competence.dart` 的硬安全检查同一口径）：
+  /// 「专业规范」里带这些词的行同时当红线参与配伍/法定红线检查。
+  static final RegExp _guardrailRedlinePattern = RegExp(
+    '(禁止|忌|不能|不可|严禁|禁用|同用|配伍|慎用|不得)',
+    unicode: true,
+  );
 
   /// 每个角色上一轮注入的条目。
   final Map<String, _PendingInjection> _pending = <String, _PendingInjection>{};
@@ -91,6 +102,17 @@ class BrainService {
         // 单条失败不影响其它
       }
     }
+    // v2.3.6（P0.6）：用户确认/否定也是能力档案的**既有证据信号**（不新造事件）。
+    if (applied > 0) {
+      try {
+        await _competence.noteSignal(
+          delta < 0 ? 'reject' : 'confirm',
+          count: math.min(3, applied),
+        );
+      } catch (_) {
+        // 能力证据失败不影响事实计数
+      }
+    }
     return applied;
   }
 
@@ -111,6 +133,13 @@ class BrainService {
     int baseSystemChars = 0,
     List<String> entityIds = const <String>[],
     String characterName = '',
+    // v2.3.6（P0.6）：能力档位 + 护栏评估（域 / 规则 / 红线 / 是否不可逆动作）。
+    // 规则/红线来自「专业规范」设置（每行一条）；App 暂无域角色配置，默认域 general。
+    String competenceDomain = kDefaultCompetenceDomain,
+    List<String> competenceRules = const <String>[],
+    List<String>? competenceRedlines,
+    bool irreversible = false,
+    int? turn,
   }) async {
     if (!config.anyEnabled || characterId.trim().isEmpty) {
       return const BrainInjection();
@@ -124,16 +153,63 @@ class BrainService {
     } catch (_) {}
     final profileSection = renderUserProfileSection(profileRows);
     final characterLine = renderCharacterLine(characterId, characterName);
+
+    // v2.3.6（P0.6）：能力档位行 + 命中硬安全时的「必须提示」约束。
+    // **硬安全与能力档位无关**：U 层的过敏/禁忌无条件参与评估；不可逆动作永远要确认。
+    CompetenceExplain? competence;
+    GuardrailResult? guardrail;
+    var competenceLine = '';
+    var hardSafetyLine = '';
+    try {
+      final domain = normalizeCompetenceDomain(competenceDomain);
+      competence = await _competence.get(domain);
+      final safetyTexts = <String>[
+        for (final row in profileRows)
+          if (row.safety == 1 || row.pinned == 1) '${row.label}：${row.value}',
+      ];
+      final redlines = competenceRedlines ??
+          competenceRules
+              .where((rule) => _guardrailRedlinePattern.hasMatch(rule))
+              .toList(growable: false);
+      guardrail = evaluateGuardrail(
+        domain: domain,
+        text: currentInput,
+        competence: competence,
+        rules: competenceRules,
+        redlines: redlines,
+        safety: safetyTexts,
+        irreversible: irreversible,
+      );
+      await _logGuardrail(guardrail, sessionId: sessionId, turn: turn);
+      competenceLine = renderCompetenceLine(
+        domain: domain,
+        level: guardrail.level,
+        tier: guardrail.tier,
+      );
+      hardSafetyLine = renderHardSafetyLine(guardrail);
+    } catch (_) {
+      // 能力/护栏不可用不影响对话（硬安全相关的 U 层仍照常注入）。
+    }
+
     final reserved = (profileSection.isEmpty ? 0 : profileSection.length + 2) +
-        (characterLine.isEmpty ? 0 : characterLine.length + 2);
+        (characterLine.isEmpty ? 0 : characterLine.length + 2) +
+        (competenceLine.isEmpty ? 0 : competenceLine.length + 2) +
+        (hardSafetyLine.isEmpty ? 0 : hardSafetyLine.length + 2);
     final budget = config.systemInjectMaxChars - baseSystemChars - reserved;
     if (budget <= 0) {
-      // 连 U/角色行都放不下：只给它们（安全字段优先；外层 composeInjection 仍会按行兜底）。
+      // 连 U/安全/档位/角色行都放不下：只给它们（安全字段优先；外层 composeInjection
+      // 仍会按行兜底，绝不为了回忆把关键安全提示挤掉）。
       final emergency = <String>[
         if (profileSection.isNotEmpty) profileSection,
+        if (hardSafetyLine.isNotEmpty) hardSafetyLine,
+        if (competenceLine.isNotEmpty) competenceLine,
         if (characterLine.isNotEmpty) characterLine,
       ].join('\n\n');
-      return BrainInjection(text: emergency, personaLine: '');
+      return BrainInjection(
+        text: emergency,
+        personaLine: '',
+        competenceExplain: guardrail?.toJson(),
+      );
     }
 
     var personaLine = '';
@@ -307,6 +383,9 @@ class BrainService {
 
     List<String> buildParts() => <String>[
           if (profileSection.isNotEmpty) profileSection,
+          // v2.3.6：硬安全段紧跟 U 层；能力档位行随后（都预留预算，不被回忆挤掉）。
+          if (hardSafetyLine.isNotEmpty) hardSafetyLine,
+          if (competenceLine.isNotEmpty) competenceLine,
           if (personaLine.isNotEmpty) '【人格】$personaLine',
           if (recallLines.isNotEmpty) recallText(),
           if (characterLine.isNotEmpty) characterLine,
@@ -322,22 +401,9 @@ class BrainService {
       personaLine = '';
       text = buildParts().join('\n\n');
     }
-    // 极端预算下仍超（U 层本身很长）：按整行裁 U 段（保留标题）。
-    while (text.length > budget && profileSection.isNotEmpty) {
-      final rows = profileSection.split('\n');
-      if (rows.length <= 1) break;
-      final trimmed = rows.sublist(0, rows.length - 1).join('\n');
-      if (trimmed == profileSection) break;
-      text = <String>[
-        trimmed,
-        if (personaLine.isNotEmpty) '【人格】$personaLine',
-        if (recallLines.isNotEmpty) recallText(),
-        if (characterLine.isNotEmpty) characterLine,
-      ].join('\n\n');
-      if (text.length <= budget) break;
-      // 去掉最后一行再试
-      break;
-    }
+    // 极端预算下仍超（U 层本身很长）：**不再按行裁 U/硬安全/档位/角色行**。
+    // 这些是"必须注入"的保留段；总长度由外层 `composeInjection` 按整行兜底（从末尾裁），
+    // 关键安全提示不会被回忆挤掉。
 
     final keptIdsList = keptFactIds();
     // v2.3.4：真正注入了低置信/推测事实 → 尾部追加一句元认知短约束。
@@ -412,7 +478,25 @@ class BrainService {
       dropped: dropped,
       injectedFactIds: keptIdsList,
       explain: explain,
+      competenceExplain: guardrail?.toJson(),
     );
+  }
+
+  /// 护栏日志：每次评估一行（`evaluateGuardrail` 内自动调用；失败不影响对话）。
+  Future<void> _logGuardrail(
+    GuardrailResult result, {
+    String? sessionId,
+    int? turn,
+  }) async {
+    try {
+      await _competence.logGuardrail(
+        result: result,
+        sessionId: sessionId,
+        turn: turn,
+      );
+    } catch (_) {
+      // 日志写失败不影响注入
+    }
   }
 
 
@@ -466,7 +550,7 @@ class BrainService {
       try {
         final userFacts = extractUserFacts(userText);
         if (userFacts.isNotEmpty) {
-          await _store.mergeFacts(
+          final produced = await _store.mergeFacts(
             'user',
             userFacts,
             characterId: characterId,
@@ -474,6 +558,15 @@ class BrainService {
             // v2.3.4：规则抽取 = 对话里明确说过的 → user_said。
             sourceKind: 'user_said',
           );
+          // v2.3.6（P0.6）：规则抽取产出是能力档案的**既有证据信号**（边际递减，最多 5 次/轮）。
+          if (produced > 0) {
+            try {
+              await _competence.noteSignal(
+                'produce',
+                count: math.min(5, produced),
+              );
+            } catch (_) {}
+          }
         }
         final selfFacts = extractSelfFacts(assistantText);
         if (selfFacts.isNotEmpty) {
@@ -545,11 +638,13 @@ class BrainService {
         assistantText,
       );
       final weights = await RecallWeights.load();
+      var usedCount = 0;
       for (final item in pending.items) {
         final itemTerms = pending.terms[item.id] ?? const <String>[];
         final used = itemTerms.any(
           (term) => term.length >= 2 && assistantText.contains(term),
         );
+        if (used) usedCount += 1;
         final score = pending.scores[item.id] ?? 0.5;
         weights.update(
           components: pending.components[item.id] ?? const <String, double>{},
@@ -557,6 +652,15 @@ class BrainService {
         );
       }
       await weights.save();
+      // v2.3.6（P0.6）：学习层的 used 信号 = 用户"用上了这条"的既有确认信号（不新造事件）。
+      if (usedCount > 0) {
+        try {
+          await _competence.noteSignal(
+            'confirm',
+            count: math.min(3, usedCount),
+          );
+        } catch (_) {}
+      }
     } catch (_) {}
   }
 
@@ -567,6 +671,59 @@ class BrainService {
   /// 概览（设置页 / 调试）。
   Future<BrainStats> stats({String? characterId}) =>
       _store.stats(characterId: characterId);
+
+  // -------------------------------------------------------------------------
+  // v2.3.6（P0.6）：能力档案 K（用户级）+ 护栏（日志 / 评估）
+  // -------------------------------------------------------------------------
+
+  /// 读一条能力档案（含 E 分项；默认域 `general`）。
+  Future<CompetenceExplain> competenceOf([String? domain]) =>
+      _competence.get(domain);
+
+  /// 所有能力域（按 E 降序）。
+  Future<List<CompetenceExplain>> competenceList() => _competence.list();
+
+  /// 一键改档（`auto` / null = 回到证据档；专家只能由用户声明）。
+  Future<CompetenceExplain> setCompetenceLevel(String domain, String? level) =>
+      _competence.setDeclaredLevel(domain, level);
+
+  /// 评估一次护栏并落 `guardrail_log`（每次评估一行）。
+  ///
+  /// **硬安全检查始终执行**（与档位无关）；不可逆动作永远 `requiresConfirm`。
+  Future<GuardrailResult> evaluateGuardrailForText({
+    required String text,
+    String competenceDomain = kDefaultCompetenceDomain,
+    List<String> rules = const <String>[],
+    List<String>? redlines,
+    bool irreversible = false,
+    String? sessionId,
+    int? turn,
+  }) async {
+    final competence = await _competence.get(competenceDomain);
+    final safetyRows = await _store.userProfileForPrompt();
+    final safety = <String>[
+      for (final row in safetyRows)
+        if (row.safety == 1 || row.pinned == 1) '${row.label}：${row.value}',
+    ];
+    final result = evaluateGuardrail(
+      domain: competenceDomain,
+      text: text,
+      competence: competence,
+      rules: rules,
+      redlines: redlines ??
+          rules
+              .where((rule) => _guardrailRedlinePattern.hasMatch(rule))
+              .toList(growable: false),
+      safety: safety,
+      irreversible: irreversible,
+    );
+    await _logGuardrail(result, sessionId: sessionId, turn: turn);
+    return result;
+  }
+
+  /// 最近护栏日志（设置页"为什么这次要确认"）。
+  Future<List<GuardrailLogEntry>> guardrailLog({int limit = 20}) =>
+      _competence.guardrailLog(limit: limit);
 
   // -------------------------------------------------------------------------
   // v2.3.5（P0.5）：U 层 —— 设备级用户档案（设置页显式编辑入口）

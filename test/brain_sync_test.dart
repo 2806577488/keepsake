@@ -415,8 +415,8 @@ void main() {
   // schema / 边界（文游不属于 brain）
   // -------------------------------------------------------------------------
   group('schema 与边界', () {
-    test('schemaVersion=9，facts 新列可读写（旧行默认 consolidated / 0）', () async {
-      expect(db.schemaVersion, 9);
+    test('schemaVersion=10，facts 新列可读写（旧行默认 consolidated / 0）', () async {
+      expect(db.schemaVersion, 10);
       await db.into(db.memoryFacts).insert(
             MemoryFactsCompanion.insert(
               id: 'legacy',

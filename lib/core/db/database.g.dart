@@ -9436,6 +9436,977 @@ class UserProfilesCompanion extends UpdateCompanion<UserProfileRow> {
   }
 }
 
+class $UserCompetencesTable extends UserCompetences
+    with TableInfo<$UserCompetencesTable, UserCompetenceRow> {
+  @override
+  final GeneratedDatabase attachedDatabase;
+  final String? _alias;
+  $UserCompetencesTable(this.attachedDatabase, [this._alias]);
+  static const VerificationMeta _domainMeta = const VerificationMeta('domain');
+  @override
+  late final GeneratedColumn<String> domain = GeneratedColumn<String>(
+    'domain',
+    aliasedName,
+    false,
+    type: DriftSqlType.string,
+    requiredDuringInsert: true,
+  );
+  static const VerificationMeta _declaredMeta = const VerificationMeta(
+    'declared',
+  );
+  @override
+  late final GeneratedColumn<String> declared = GeneratedColumn<String>(
+    'declared',
+    aliasedName,
+    true,
+    type: DriftSqlType.string,
+    requiredDuringInsert: false,
+  );
+  static const VerificationMeta _evidenceMeta = const VerificationMeta(
+    'evidence',
+  );
+  @override
+  late final GeneratedColumn<double> evidence = GeneratedColumn<double>(
+    'evidence',
+    aliasedName,
+    false,
+    type: DriftSqlType.double,
+    requiredDuringInsert: false,
+    defaultValue: const Constant(0),
+  );
+  static const VerificationMeta _levelMeta = const VerificationMeta('level');
+  @override
+  late final GeneratedColumn<String> level = GeneratedColumn<String>(
+    'level',
+    aliasedName,
+    true,
+    type: DriftSqlType.string,
+    requiredDuringInsert: false,
+  );
+  static const VerificationMeta _countersJsonMeta = const VerificationMeta(
+    'countersJson',
+  );
+  @override
+  late final GeneratedColumn<String> countersJson = GeneratedColumn<String>(
+    'counters_json',
+    aliasedName,
+    false,
+    type: DriftSqlType.string,
+    requiredDuringInsert: false,
+    defaultValue: const Constant('{}'),
+  );
+  static const VerificationMeta _updatedAtMeta = const VerificationMeta(
+    'updatedAt',
+  );
+  @override
+  late final GeneratedColumn<DateTime> updatedAt = GeneratedColumn<DateTime>(
+    'updated_at',
+    aliasedName,
+    false,
+    type: DriftSqlType.dateTime,
+    requiredDuringInsert: false,
+    clientDefault: DateTime.now,
+  );
+  @override
+  List<GeneratedColumn> get $columns => [
+    domain,
+    declared,
+    evidence,
+    level,
+    countersJson,
+    updatedAt,
+  ];
+  @override
+  String get aliasedName => _alias ?? actualTableName;
+  @override
+  String get actualTableName => $name;
+  static const String $name = 'user_competence';
+  @override
+  VerificationContext validateIntegrity(
+    Insertable<UserCompetenceRow> instance, {
+    bool isInserting = false,
+  }) {
+    final context = VerificationContext();
+    final data = instance.toColumns(true);
+    if (data.containsKey('domain')) {
+      context.handle(
+        _domainMeta,
+        domain.isAcceptableOrUnknown(data['domain']!, _domainMeta),
+      );
+    } else if (isInserting) {
+      context.missing(_domainMeta);
+    }
+    if (data.containsKey('declared')) {
+      context.handle(
+        _declaredMeta,
+        declared.isAcceptableOrUnknown(data['declared']!, _declaredMeta),
+      );
+    }
+    if (data.containsKey('evidence')) {
+      context.handle(
+        _evidenceMeta,
+        evidence.isAcceptableOrUnknown(data['evidence']!, _evidenceMeta),
+      );
+    }
+    if (data.containsKey('level')) {
+      context.handle(
+        _levelMeta,
+        level.isAcceptableOrUnknown(data['level']!, _levelMeta),
+      );
+    }
+    if (data.containsKey('counters_json')) {
+      context.handle(
+        _countersJsonMeta,
+        countersJson.isAcceptableOrUnknown(
+          data['counters_json']!,
+          _countersJsonMeta,
+        ),
+      );
+    }
+    if (data.containsKey('updated_at')) {
+      context.handle(
+        _updatedAtMeta,
+        updatedAt.isAcceptableOrUnknown(data['updated_at']!, _updatedAtMeta),
+      );
+    }
+    return context;
+  }
+
+  @override
+  Set<GeneratedColumn> get $primaryKey => {domain};
+  @override
+  UserCompetenceRow map(Map<String, dynamic> data, {String? tablePrefix}) {
+    final effectivePrefix = tablePrefix != null ? '$tablePrefix.' : '';
+    return UserCompetenceRow(
+      domain: attachedDatabase.typeMapping.read(
+        DriftSqlType.string,
+        data['${effectivePrefix}domain'],
+      )!,
+      declared: attachedDatabase.typeMapping.read(
+        DriftSqlType.string,
+        data['${effectivePrefix}declared'],
+      ),
+      evidence: attachedDatabase.typeMapping.read(
+        DriftSqlType.double,
+        data['${effectivePrefix}evidence'],
+      )!,
+      level: attachedDatabase.typeMapping.read(
+        DriftSqlType.string,
+        data['${effectivePrefix}level'],
+      ),
+      countersJson: attachedDatabase.typeMapping.read(
+        DriftSqlType.string,
+        data['${effectivePrefix}counters_json'],
+      )!,
+      updatedAt: attachedDatabase.typeMapping.read(
+        DriftSqlType.dateTime,
+        data['${effectivePrefix}updated_at'],
+      )!,
+    );
+  }
+
+  @override
+  $UserCompetencesTable createAlias(String alias) {
+    return $UserCompetencesTable(attachedDatabase, alias);
+  }
+}
+
+class UserCompetenceRow extends DataClass
+    implements Insertable<UserCompetenceRow> {
+  /// 能力域（App 暂无域角色配置，默认 `general`）。
+  final String domain;
+
+  /// 用户声明档位；NULL = auto（按证据）。
+  final String? declared;
+
+  /// 派生证据 E（0..0.75）。
+  final double evidence;
+
+  /// 合并后的最终档位（`declared` 优先，否则证据档）。
+  final String? level;
+
+  /// 证据原始计数（JSON：produce/confirm/reject/term/fallback/insist/lastUsedAt）。
+  final String countersJson;
+  final DateTime updatedAt;
+  const UserCompetenceRow({
+    required this.domain,
+    this.declared,
+    required this.evidence,
+    this.level,
+    required this.countersJson,
+    required this.updatedAt,
+  });
+  @override
+  Map<String, Expression> toColumns(bool nullToAbsent) {
+    final map = <String, Expression>{};
+    map['domain'] = Variable<String>(domain);
+    if (!nullToAbsent || declared != null) {
+      map['declared'] = Variable<String>(declared);
+    }
+    map['evidence'] = Variable<double>(evidence);
+    if (!nullToAbsent || level != null) {
+      map['level'] = Variable<String>(level);
+    }
+    map['counters_json'] = Variable<String>(countersJson);
+    map['updated_at'] = Variable<DateTime>(updatedAt);
+    return map;
+  }
+
+  UserCompetencesCompanion toCompanion(bool nullToAbsent) {
+    return UserCompetencesCompanion(
+      domain: Value(domain),
+      declared: declared == null && nullToAbsent
+          ? const Value.absent()
+          : Value(declared),
+      evidence: Value(evidence),
+      level: level == null && nullToAbsent
+          ? const Value.absent()
+          : Value(level),
+      countersJson: Value(countersJson),
+      updatedAt: Value(updatedAt),
+    );
+  }
+
+  factory UserCompetenceRow.fromJson(
+    Map<String, dynamic> json, {
+    ValueSerializer? serializer,
+  }) {
+    serializer ??= driftRuntimeOptions.defaultSerializer;
+    return UserCompetenceRow(
+      domain: serializer.fromJson<String>(json['domain']),
+      declared: serializer.fromJson<String?>(json['declared']),
+      evidence: serializer.fromJson<double>(json['evidence']),
+      level: serializer.fromJson<String?>(json['level']),
+      countersJson: serializer.fromJson<String>(json['countersJson']),
+      updatedAt: serializer.fromJson<DateTime>(json['updatedAt']),
+    );
+  }
+  @override
+  Map<String, dynamic> toJson({ValueSerializer? serializer}) {
+    serializer ??= driftRuntimeOptions.defaultSerializer;
+    return <String, dynamic>{
+      'domain': serializer.toJson<String>(domain),
+      'declared': serializer.toJson<String?>(declared),
+      'evidence': serializer.toJson<double>(evidence),
+      'level': serializer.toJson<String?>(level),
+      'countersJson': serializer.toJson<String>(countersJson),
+      'updatedAt': serializer.toJson<DateTime>(updatedAt),
+    };
+  }
+
+  UserCompetenceRow copyWith({
+    String? domain,
+    Value<String?> declared = const Value.absent(),
+    double? evidence,
+    Value<String?> level = const Value.absent(),
+    String? countersJson,
+    DateTime? updatedAt,
+  }) => UserCompetenceRow(
+    domain: domain ?? this.domain,
+    declared: declared.present ? declared.value : this.declared,
+    evidence: evidence ?? this.evidence,
+    level: level.present ? level.value : this.level,
+    countersJson: countersJson ?? this.countersJson,
+    updatedAt: updatedAt ?? this.updatedAt,
+  );
+  UserCompetenceRow copyWithCompanion(UserCompetencesCompanion data) {
+    return UserCompetenceRow(
+      domain: data.domain.present ? data.domain.value : this.domain,
+      declared: data.declared.present ? data.declared.value : this.declared,
+      evidence: data.evidence.present ? data.evidence.value : this.evidence,
+      level: data.level.present ? data.level.value : this.level,
+      countersJson: data.countersJson.present
+          ? data.countersJson.value
+          : this.countersJson,
+      updatedAt: data.updatedAt.present ? data.updatedAt.value : this.updatedAt,
+    );
+  }
+
+  @override
+  String toString() {
+    return (StringBuffer('UserCompetenceRow(')
+          ..write('domain: $domain, ')
+          ..write('declared: $declared, ')
+          ..write('evidence: $evidence, ')
+          ..write('level: $level, ')
+          ..write('countersJson: $countersJson, ')
+          ..write('updatedAt: $updatedAt')
+          ..write(')'))
+        .toString();
+  }
+
+  @override
+  int get hashCode =>
+      Object.hash(domain, declared, evidence, level, countersJson, updatedAt);
+  @override
+  bool operator ==(Object other) =>
+      identical(this, other) ||
+      (other is UserCompetenceRow &&
+          other.domain == this.domain &&
+          other.declared == this.declared &&
+          other.evidence == this.evidence &&
+          other.level == this.level &&
+          other.countersJson == this.countersJson &&
+          other.updatedAt == this.updatedAt);
+}
+
+class UserCompetencesCompanion extends UpdateCompanion<UserCompetenceRow> {
+  final Value<String> domain;
+  final Value<String?> declared;
+  final Value<double> evidence;
+  final Value<String?> level;
+  final Value<String> countersJson;
+  final Value<DateTime> updatedAt;
+  final Value<int> rowid;
+  const UserCompetencesCompanion({
+    this.domain = const Value.absent(),
+    this.declared = const Value.absent(),
+    this.evidence = const Value.absent(),
+    this.level = const Value.absent(),
+    this.countersJson = const Value.absent(),
+    this.updatedAt = const Value.absent(),
+    this.rowid = const Value.absent(),
+  });
+  UserCompetencesCompanion.insert({
+    required String domain,
+    this.declared = const Value.absent(),
+    this.evidence = const Value.absent(),
+    this.level = const Value.absent(),
+    this.countersJson = const Value.absent(),
+    this.updatedAt = const Value.absent(),
+    this.rowid = const Value.absent(),
+  }) : domain = Value(domain);
+  static Insertable<UserCompetenceRow> custom({
+    Expression<String>? domain,
+    Expression<String>? declared,
+    Expression<double>? evidence,
+    Expression<String>? level,
+    Expression<String>? countersJson,
+    Expression<DateTime>? updatedAt,
+    Expression<int>? rowid,
+  }) {
+    return RawValuesInsertable({
+      if (domain != null) 'domain': domain,
+      if (declared != null) 'declared': declared,
+      if (evidence != null) 'evidence': evidence,
+      if (level != null) 'level': level,
+      if (countersJson != null) 'counters_json': countersJson,
+      if (updatedAt != null) 'updated_at': updatedAt,
+      if (rowid != null) 'rowid': rowid,
+    });
+  }
+
+  UserCompetencesCompanion copyWith({
+    Value<String>? domain,
+    Value<String?>? declared,
+    Value<double>? evidence,
+    Value<String?>? level,
+    Value<String>? countersJson,
+    Value<DateTime>? updatedAt,
+    Value<int>? rowid,
+  }) {
+    return UserCompetencesCompanion(
+      domain: domain ?? this.domain,
+      declared: declared ?? this.declared,
+      evidence: evidence ?? this.evidence,
+      level: level ?? this.level,
+      countersJson: countersJson ?? this.countersJson,
+      updatedAt: updatedAt ?? this.updatedAt,
+      rowid: rowid ?? this.rowid,
+    );
+  }
+
+  @override
+  Map<String, Expression> toColumns(bool nullToAbsent) {
+    final map = <String, Expression>{};
+    if (domain.present) {
+      map['domain'] = Variable<String>(domain.value);
+    }
+    if (declared.present) {
+      map['declared'] = Variable<String>(declared.value);
+    }
+    if (evidence.present) {
+      map['evidence'] = Variable<double>(evidence.value);
+    }
+    if (level.present) {
+      map['level'] = Variable<String>(level.value);
+    }
+    if (countersJson.present) {
+      map['counters_json'] = Variable<String>(countersJson.value);
+    }
+    if (updatedAt.present) {
+      map['updated_at'] = Variable<DateTime>(updatedAt.value);
+    }
+    if (rowid.present) {
+      map['rowid'] = Variable<int>(rowid.value);
+    }
+    return map;
+  }
+
+  @override
+  String toString() {
+    return (StringBuffer('UserCompetencesCompanion(')
+          ..write('domain: $domain, ')
+          ..write('declared: $declared, ')
+          ..write('evidence: $evidence, ')
+          ..write('level: $level, ')
+          ..write('countersJson: $countersJson, ')
+          ..write('updatedAt: $updatedAt, ')
+          ..write('rowid: $rowid')
+          ..write(')'))
+        .toString();
+  }
+}
+
+class $GuardrailLogsTable extends GuardrailLogs
+    with TableInfo<$GuardrailLogsTable, GuardrailLogRow> {
+  @override
+  final GeneratedDatabase attachedDatabase;
+  final String? _alias;
+  $GuardrailLogsTable(this.attachedDatabase, [this._alias]);
+  static const VerificationMeta _idMeta = const VerificationMeta('id');
+  @override
+  late final GeneratedColumn<String> id = GeneratedColumn<String>(
+    'id',
+    aliasedName,
+    false,
+    type: DriftSqlType.string,
+    requiredDuringInsert: true,
+  );
+  static const VerificationMeta _sessionIdMeta = const VerificationMeta(
+    'sessionId',
+  );
+  @override
+  late final GeneratedColumn<String> sessionId = GeneratedColumn<String>(
+    'session_id',
+    aliasedName,
+    true,
+    type: DriftSqlType.string,
+    requiredDuringInsert: false,
+  );
+  static const VerificationMeta _turnMeta = const VerificationMeta('turn');
+  @override
+  late final GeneratedColumn<int> turn = GeneratedColumn<int>(
+    'turn',
+    aliasedName,
+    true,
+    type: DriftSqlType.int,
+    requiredDuringInsert: false,
+  );
+  static const VerificationMeta _domainMeta = const VerificationMeta('domain');
+  @override
+  late final GeneratedColumn<String> domain = GeneratedColumn<String>(
+    'domain',
+    aliasedName,
+    false,
+    type: DriftSqlType.string,
+    requiredDuringInsert: false,
+    defaultValue: const Constant('general'),
+  );
+  static const VerificationMeta _tierMeta = const VerificationMeta('tier');
+  @override
+  late final GeneratedColumn<String> tier = GeneratedColumn<String>(
+    'tier',
+    aliasedName,
+    true,
+    type: DriftSqlType.string,
+    requiredDuringInsert: false,
+  );
+  static const VerificationMeta _levelMeta = const VerificationMeta('level');
+  @override
+  late final GeneratedColumn<String> level = GeneratedColumn<String>(
+    'level',
+    aliasedName,
+    true,
+    type: DriftSqlType.string,
+    requiredDuringInsert: false,
+  );
+  static const VerificationMeta _hardChecksMeta = const VerificationMeta(
+    'hardChecks',
+  );
+  @override
+  late final GeneratedColumn<String> hardChecks = GeneratedColumn<String>(
+    'hard_checks',
+    aliasedName,
+    false,
+    type: DriftSqlType.string,
+    requiredDuringInsert: false,
+    defaultValue: const Constant('[]'),
+  );
+  static const VerificationMeta _actionMeta = const VerificationMeta('action');
+  @override
+  late final GeneratedColumn<String> action = GeneratedColumn<String>(
+    'action',
+    aliasedName,
+    false,
+    type: DriftSqlType.string,
+    requiredDuringInsert: false,
+    defaultValue: const Constant('answer'),
+  );
+  static const VerificationMeta _atMeta = const VerificationMeta('at');
+  @override
+  late final GeneratedColumn<DateTime> at = GeneratedColumn<DateTime>(
+    'at',
+    aliasedName,
+    false,
+    type: DriftSqlType.dateTime,
+    requiredDuringInsert: false,
+    clientDefault: DateTime.now,
+  );
+  @override
+  List<GeneratedColumn> get $columns => [
+    id,
+    sessionId,
+    turn,
+    domain,
+    tier,
+    level,
+    hardChecks,
+    action,
+    at,
+  ];
+  @override
+  String get aliasedName => _alias ?? actualTableName;
+  @override
+  String get actualTableName => $name;
+  static const String $name = 'guardrail_log';
+  @override
+  VerificationContext validateIntegrity(
+    Insertable<GuardrailLogRow> instance, {
+    bool isInserting = false,
+  }) {
+    final context = VerificationContext();
+    final data = instance.toColumns(true);
+    if (data.containsKey('id')) {
+      context.handle(_idMeta, id.isAcceptableOrUnknown(data['id']!, _idMeta));
+    } else if (isInserting) {
+      context.missing(_idMeta);
+    }
+    if (data.containsKey('session_id')) {
+      context.handle(
+        _sessionIdMeta,
+        sessionId.isAcceptableOrUnknown(data['session_id']!, _sessionIdMeta),
+      );
+    }
+    if (data.containsKey('turn')) {
+      context.handle(
+        _turnMeta,
+        turn.isAcceptableOrUnknown(data['turn']!, _turnMeta),
+      );
+    }
+    if (data.containsKey('domain')) {
+      context.handle(
+        _domainMeta,
+        domain.isAcceptableOrUnknown(data['domain']!, _domainMeta),
+      );
+    }
+    if (data.containsKey('tier')) {
+      context.handle(
+        _tierMeta,
+        tier.isAcceptableOrUnknown(data['tier']!, _tierMeta),
+      );
+    }
+    if (data.containsKey('level')) {
+      context.handle(
+        _levelMeta,
+        level.isAcceptableOrUnknown(data['level']!, _levelMeta),
+      );
+    }
+    if (data.containsKey('hard_checks')) {
+      context.handle(
+        _hardChecksMeta,
+        hardChecks.isAcceptableOrUnknown(data['hard_checks']!, _hardChecksMeta),
+      );
+    }
+    if (data.containsKey('action')) {
+      context.handle(
+        _actionMeta,
+        action.isAcceptableOrUnknown(data['action']!, _actionMeta),
+      );
+    }
+    if (data.containsKey('at')) {
+      context.handle(_atMeta, at.isAcceptableOrUnknown(data['at']!, _atMeta));
+    }
+    return context;
+  }
+
+  @override
+  Set<GeneratedColumn> get $primaryKey => {id};
+  @override
+  GuardrailLogRow map(Map<String, dynamic> data, {String? tablePrefix}) {
+    final effectivePrefix = tablePrefix != null ? '$tablePrefix.' : '';
+    return GuardrailLogRow(
+      id: attachedDatabase.typeMapping.read(
+        DriftSqlType.string,
+        data['${effectivePrefix}id'],
+      )!,
+      sessionId: attachedDatabase.typeMapping.read(
+        DriftSqlType.string,
+        data['${effectivePrefix}session_id'],
+      ),
+      turn: attachedDatabase.typeMapping.read(
+        DriftSqlType.int,
+        data['${effectivePrefix}turn'],
+      ),
+      domain: attachedDatabase.typeMapping.read(
+        DriftSqlType.string,
+        data['${effectivePrefix}domain'],
+      )!,
+      tier: attachedDatabase.typeMapping.read(
+        DriftSqlType.string,
+        data['${effectivePrefix}tier'],
+      ),
+      level: attachedDatabase.typeMapping.read(
+        DriftSqlType.string,
+        data['${effectivePrefix}level'],
+      ),
+      hardChecks: attachedDatabase.typeMapping.read(
+        DriftSqlType.string,
+        data['${effectivePrefix}hard_checks'],
+      )!,
+      action: attachedDatabase.typeMapping.read(
+        DriftSqlType.string,
+        data['${effectivePrefix}action'],
+      )!,
+      at: attachedDatabase.typeMapping.read(
+        DriftSqlType.dateTime,
+        data['${effectivePrefix}at'],
+      )!,
+    );
+  }
+
+  @override
+  $GuardrailLogsTable createAlias(String alias) {
+    return $GuardrailLogsTable(attachedDatabase, alias);
+  }
+}
+
+class GuardrailLogRow extends DataClass implements Insertable<GuardrailLogRow> {
+  final String id;
+  final String? sessionId;
+
+  /// 轮次（App 用消息数/轮数，可为空）。
+  final int? turn;
+  final String domain;
+
+  /// `follow` / `prompt` / `explain`。
+  final String? tier;
+
+  /// `novice` / `practitioner` / `expert`。
+  final String? level;
+
+  /// JSON 数组：`[{kind, severity, message}]`。
+  final String hardChecks;
+
+  /// `answer` / `confirm`。
+  final String action;
+  final DateTime at;
+  const GuardrailLogRow({
+    required this.id,
+    this.sessionId,
+    this.turn,
+    required this.domain,
+    this.tier,
+    this.level,
+    required this.hardChecks,
+    required this.action,
+    required this.at,
+  });
+  @override
+  Map<String, Expression> toColumns(bool nullToAbsent) {
+    final map = <String, Expression>{};
+    map['id'] = Variable<String>(id);
+    if (!nullToAbsent || sessionId != null) {
+      map['session_id'] = Variable<String>(sessionId);
+    }
+    if (!nullToAbsent || turn != null) {
+      map['turn'] = Variable<int>(turn);
+    }
+    map['domain'] = Variable<String>(domain);
+    if (!nullToAbsent || tier != null) {
+      map['tier'] = Variable<String>(tier);
+    }
+    if (!nullToAbsent || level != null) {
+      map['level'] = Variable<String>(level);
+    }
+    map['hard_checks'] = Variable<String>(hardChecks);
+    map['action'] = Variable<String>(action);
+    map['at'] = Variable<DateTime>(at);
+    return map;
+  }
+
+  GuardrailLogsCompanion toCompanion(bool nullToAbsent) {
+    return GuardrailLogsCompanion(
+      id: Value(id),
+      sessionId: sessionId == null && nullToAbsent
+          ? const Value.absent()
+          : Value(sessionId),
+      turn: turn == null && nullToAbsent ? const Value.absent() : Value(turn),
+      domain: Value(domain),
+      tier: tier == null && nullToAbsent ? const Value.absent() : Value(tier),
+      level: level == null && nullToAbsent
+          ? const Value.absent()
+          : Value(level),
+      hardChecks: Value(hardChecks),
+      action: Value(action),
+      at: Value(at),
+    );
+  }
+
+  factory GuardrailLogRow.fromJson(
+    Map<String, dynamic> json, {
+    ValueSerializer? serializer,
+  }) {
+    serializer ??= driftRuntimeOptions.defaultSerializer;
+    return GuardrailLogRow(
+      id: serializer.fromJson<String>(json['id']),
+      sessionId: serializer.fromJson<String?>(json['sessionId']),
+      turn: serializer.fromJson<int?>(json['turn']),
+      domain: serializer.fromJson<String>(json['domain']),
+      tier: serializer.fromJson<String?>(json['tier']),
+      level: serializer.fromJson<String?>(json['level']),
+      hardChecks: serializer.fromJson<String>(json['hardChecks']),
+      action: serializer.fromJson<String>(json['action']),
+      at: serializer.fromJson<DateTime>(json['at']),
+    );
+  }
+  @override
+  Map<String, dynamic> toJson({ValueSerializer? serializer}) {
+    serializer ??= driftRuntimeOptions.defaultSerializer;
+    return <String, dynamic>{
+      'id': serializer.toJson<String>(id),
+      'sessionId': serializer.toJson<String?>(sessionId),
+      'turn': serializer.toJson<int?>(turn),
+      'domain': serializer.toJson<String>(domain),
+      'tier': serializer.toJson<String?>(tier),
+      'level': serializer.toJson<String?>(level),
+      'hardChecks': serializer.toJson<String>(hardChecks),
+      'action': serializer.toJson<String>(action),
+      'at': serializer.toJson<DateTime>(at),
+    };
+  }
+
+  GuardrailLogRow copyWith({
+    String? id,
+    Value<String?> sessionId = const Value.absent(),
+    Value<int?> turn = const Value.absent(),
+    String? domain,
+    Value<String?> tier = const Value.absent(),
+    Value<String?> level = const Value.absent(),
+    String? hardChecks,
+    String? action,
+    DateTime? at,
+  }) => GuardrailLogRow(
+    id: id ?? this.id,
+    sessionId: sessionId.present ? sessionId.value : this.sessionId,
+    turn: turn.present ? turn.value : this.turn,
+    domain: domain ?? this.domain,
+    tier: tier.present ? tier.value : this.tier,
+    level: level.present ? level.value : this.level,
+    hardChecks: hardChecks ?? this.hardChecks,
+    action: action ?? this.action,
+    at: at ?? this.at,
+  );
+  GuardrailLogRow copyWithCompanion(GuardrailLogsCompanion data) {
+    return GuardrailLogRow(
+      id: data.id.present ? data.id.value : this.id,
+      sessionId: data.sessionId.present ? data.sessionId.value : this.sessionId,
+      turn: data.turn.present ? data.turn.value : this.turn,
+      domain: data.domain.present ? data.domain.value : this.domain,
+      tier: data.tier.present ? data.tier.value : this.tier,
+      level: data.level.present ? data.level.value : this.level,
+      hardChecks: data.hardChecks.present
+          ? data.hardChecks.value
+          : this.hardChecks,
+      action: data.action.present ? data.action.value : this.action,
+      at: data.at.present ? data.at.value : this.at,
+    );
+  }
+
+  @override
+  String toString() {
+    return (StringBuffer('GuardrailLogRow(')
+          ..write('id: $id, ')
+          ..write('sessionId: $sessionId, ')
+          ..write('turn: $turn, ')
+          ..write('domain: $domain, ')
+          ..write('tier: $tier, ')
+          ..write('level: $level, ')
+          ..write('hardChecks: $hardChecks, ')
+          ..write('action: $action, ')
+          ..write('at: $at')
+          ..write(')'))
+        .toString();
+  }
+
+  @override
+  int get hashCode => Object.hash(
+    id,
+    sessionId,
+    turn,
+    domain,
+    tier,
+    level,
+    hardChecks,
+    action,
+    at,
+  );
+  @override
+  bool operator ==(Object other) =>
+      identical(this, other) ||
+      (other is GuardrailLogRow &&
+          other.id == this.id &&
+          other.sessionId == this.sessionId &&
+          other.turn == this.turn &&
+          other.domain == this.domain &&
+          other.tier == this.tier &&
+          other.level == this.level &&
+          other.hardChecks == this.hardChecks &&
+          other.action == this.action &&
+          other.at == this.at);
+}
+
+class GuardrailLogsCompanion extends UpdateCompanion<GuardrailLogRow> {
+  final Value<String> id;
+  final Value<String?> sessionId;
+  final Value<int?> turn;
+  final Value<String> domain;
+  final Value<String?> tier;
+  final Value<String?> level;
+  final Value<String> hardChecks;
+  final Value<String> action;
+  final Value<DateTime> at;
+  final Value<int> rowid;
+  const GuardrailLogsCompanion({
+    this.id = const Value.absent(),
+    this.sessionId = const Value.absent(),
+    this.turn = const Value.absent(),
+    this.domain = const Value.absent(),
+    this.tier = const Value.absent(),
+    this.level = const Value.absent(),
+    this.hardChecks = const Value.absent(),
+    this.action = const Value.absent(),
+    this.at = const Value.absent(),
+    this.rowid = const Value.absent(),
+  });
+  GuardrailLogsCompanion.insert({
+    required String id,
+    this.sessionId = const Value.absent(),
+    this.turn = const Value.absent(),
+    this.domain = const Value.absent(),
+    this.tier = const Value.absent(),
+    this.level = const Value.absent(),
+    this.hardChecks = const Value.absent(),
+    this.action = const Value.absent(),
+    this.at = const Value.absent(),
+    this.rowid = const Value.absent(),
+  }) : id = Value(id);
+  static Insertable<GuardrailLogRow> custom({
+    Expression<String>? id,
+    Expression<String>? sessionId,
+    Expression<int>? turn,
+    Expression<String>? domain,
+    Expression<String>? tier,
+    Expression<String>? level,
+    Expression<String>? hardChecks,
+    Expression<String>? action,
+    Expression<DateTime>? at,
+    Expression<int>? rowid,
+  }) {
+    return RawValuesInsertable({
+      if (id != null) 'id': id,
+      if (sessionId != null) 'session_id': sessionId,
+      if (turn != null) 'turn': turn,
+      if (domain != null) 'domain': domain,
+      if (tier != null) 'tier': tier,
+      if (level != null) 'level': level,
+      if (hardChecks != null) 'hard_checks': hardChecks,
+      if (action != null) 'action': action,
+      if (at != null) 'at': at,
+      if (rowid != null) 'rowid': rowid,
+    });
+  }
+
+  GuardrailLogsCompanion copyWith({
+    Value<String>? id,
+    Value<String?>? sessionId,
+    Value<int?>? turn,
+    Value<String>? domain,
+    Value<String?>? tier,
+    Value<String?>? level,
+    Value<String>? hardChecks,
+    Value<String>? action,
+    Value<DateTime>? at,
+    Value<int>? rowid,
+  }) {
+    return GuardrailLogsCompanion(
+      id: id ?? this.id,
+      sessionId: sessionId ?? this.sessionId,
+      turn: turn ?? this.turn,
+      domain: domain ?? this.domain,
+      tier: tier ?? this.tier,
+      level: level ?? this.level,
+      hardChecks: hardChecks ?? this.hardChecks,
+      action: action ?? this.action,
+      at: at ?? this.at,
+      rowid: rowid ?? this.rowid,
+    );
+  }
+
+  @override
+  Map<String, Expression> toColumns(bool nullToAbsent) {
+    final map = <String, Expression>{};
+    if (id.present) {
+      map['id'] = Variable<String>(id.value);
+    }
+    if (sessionId.present) {
+      map['session_id'] = Variable<String>(sessionId.value);
+    }
+    if (turn.present) {
+      map['turn'] = Variable<int>(turn.value);
+    }
+    if (domain.present) {
+      map['domain'] = Variable<String>(domain.value);
+    }
+    if (tier.present) {
+      map['tier'] = Variable<String>(tier.value);
+    }
+    if (level.present) {
+      map['level'] = Variable<String>(level.value);
+    }
+    if (hardChecks.present) {
+      map['hard_checks'] = Variable<String>(hardChecks.value);
+    }
+    if (action.present) {
+      map['action'] = Variable<String>(action.value);
+    }
+    if (at.present) {
+      map['at'] = Variable<DateTime>(at.value);
+    }
+    if (rowid.present) {
+      map['rowid'] = Variable<int>(rowid.value);
+    }
+    return map;
+  }
+
+  @override
+  String toString() {
+    return (StringBuffer('GuardrailLogsCompanion(')
+          ..write('id: $id, ')
+          ..write('sessionId: $sessionId, ')
+          ..write('turn: $turn, ')
+          ..write('domain: $domain, ')
+          ..write('tier: $tier, ')
+          ..write('level: $level, ')
+          ..write('hardChecks: $hardChecks, ')
+          ..write('action: $action, ')
+          ..write('at: $at, ')
+          ..write('rowid: $rowid')
+          ..write(')'))
+        .toString();
+  }
+}
+
 abstract class _$AppDatabase extends GeneratedDatabase {
   _$AppDatabase(QueryExecutor e) : super(e);
   $AppDatabaseManager get managers => $AppDatabaseManager(this);
@@ -9463,6 +10434,10 @@ abstract class _$AppDatabase extends GeneratedDatabase {
   late final $EntityTurnsTable entityTurns = $EntityTurnsTable(this);
   late final $BrainWmStateTable brainWmState = $BrainWmStateTable(this);
   late final $UserProfilesTable userProfiles = $UserProfilesTable(this);
+  late final $UserCompetencesTable userCompetences = $UserCompetencesTable(
+    this,
+  );
+  late final $GuardrailLogsTable guardrailLogs = $GuardrailLogsTable(this);
   late final Index sessionsUpdated = Index(
     'sessions_updated',
     'CREATE INDEX sessions_updated ON sessions (updated_at)',
@@ -9519,6 +10494,14 @@ abstract class _$AppDatabase extends GeneratedDatabase {
     'entity_turns_scope',
     'CREATE INDEX entity_turns_scope ON entity_turns (entity_id)',
   );
+  late final Index guardrailLogAt = Index(
+    'guardrail_log_at',
+    'CREATE INDEX guardrail_log_at ON guardrail_log (at)',
+  );
+  late final Index guardrailLogSession = Index(
+    'guardrail_log_session',
+    'CREATE INDEX guardrail_log_session ON guardrail_log (session_id, at)',
+  );
   @override
   Iterable<TableInfo<Table, Object?>> get allTables =>
       allSchemaEntities.whereType<TableInfo<Table, Object?>>();
@@ -9542,6 +10525,8 @@ abstract class _$AppDatabase extends GeneratedDatabase {
     entityTurns,
     brainWmState,
     userProfiles,
+    userCompetences,
+    guardrailLogs,
     sessionsUpdated,
     messagesSession,
     attachmentsSession,
@@ -9556,6 +10541,8 @@ abstract class _$AppDatabase extends GeneratedDatabase {
     entitiesSession,
     entityFactsScope,
     entityTurnsScope,
+    guardrailLogAt,
+    guardrailLogSession,
   ];
   @override
   StreamQueryUpdateRules get streamUpdateRules => const StreamQueryUpdateRules([
@@ -14693,6 +15680,529 @@ typedef $$UserProfilesTableProcessedTableManager =
       UserProfileRow,
       PrefetchHooks Function()
     >;
+typedef $$UserCompetencesTableCreateCompanionBuilder =
+    UserCompetencesCompanion Function({
+      required String domain,
+      Value<String?> declared,
+      Value<double> evidence,
+      Value<String?> level,
+      Value<String> countersJson,
+      Value<DateTime> updatedAt,
+      Value<int> rowid,
+    });
+typedef $$UserCompetencesTableUpdateCompanionBuilder =
+    UserCompetencesCompanion Function({
+      Value<String> domain,
+      Value<String?> declared,
+      Value<double> evidence,
+      Value<String?> level,
+      Value<String> countersJson,
+      Value<DateTime> updatedAt,
+      Value<int> rowid,
+    });
+
+class $$UserCompetencesTableFilterComposer
+    extends Composer<_$AppDatabase, $UserCompetencesTable> {
+  $$UserCompetencesTableFilterComposer({
+    required super.$db,
+    required super.$table,
+    super.joinBuilder,
+    super.$addJoinBuilderToRootComposer,
+    super.$removeJoinBuilderFromRootComposer,
+  });
+  ColumnFilters<String> get domain => $composableBuilder(
+    column: $table.domain,
+    builder: (column) => ColumnFilters(column),
+  );
+
+  ColumnFilters<String> get declared => $composableBuilder(
+    column: $table.declared,
+    builder: (column) => ColumnFilters(column),
+  );
+
+  ColumnFilters<double> get evidence => $composableBuilder(
+    column: $table.evidence,
+    builder: (column) => ColumnFilters(column),
+  );
+
+  ColumnFilters<String> get level => $composableBuilder(
+    column: $table.level,
+    builder: (column) => ColumnFilters(column),
+  );
+
+  ColumnFilters<String> get countersJson => $composableBuilder(
+    column: $table.countersJson,
+    builder: (column) => ColumnFilters(column),
+  );
+
+  ColumnFilters<DateTime> get updatedAt => $composableBuilder(
+    column: $table.updatedAt,
+    builder: (column) => ColumnFilters(column),
+  );
+}
+
+class $$UserCompetencesTableOrderingComposer
+    extends Composer<_$AppDatabase, $UserCompetencesTable> {
+  $$UserCompetencesTableOrderingComposer({
+    required super.$db,
+    required super.$table,
+    super.joinBuilder,
+    super.$addJoinBuilderToRootComposer,
+    super.$removeJoinBuilderFromRootComposer,
+  });
+  ColumnOrderings<String> get domain => $composableBuilder(
+    column: $table.domain,
+    builder: (column) => ColumnOrderings(column),
+  );
+
+  ColumnOrderings<String> get declared => $composableBuilder(
+    column: $table.declared,
+    builder: (column) => ColumnOrderings(column),
+  );
+
+  ColumnOrderings<double> get evidence => $composableBuilder(
+    column: $table.evidence,
+    builder: (column) => ColumnOrderings(column),
+  );
+
+  ColumnOrderings<String> get level => $composableBuilder(
+    column: $table.level,
+    builder: (column) => ColumnOrderings(column),
+  );
+
+  ColumnOrderings<String> get countersJson => $composableBuilder(
+    column: $table.countersJson,
+    builder: (column) => ColumnOrderings(column),
+  );
+
+  ColumnOrderings<DateTime> get updatedAt => $composableBuilder(
+    column: $table.updatedAt,
+    builder: (column) => ColumnOrderings(column),
+  );
+}
+
+class $$UserCompetencesTableAnnotationComposer
+    extends Composer<_$AppDatabase, $UserCompetencesTable> {
+  $$UserCompetencesTableAnnotationComposer({
+    required super.$db,
+    required super.$table,
+    super.joinBuilder,
+    super.$addJoinBuilderToRootComposer,
+    super.$removeJoinBuilderFromRootComposer,
+  });
+  GeneratedColumn<String> get domain =>
+      $composableBuilder(column: $table.domain, builder: (column) => column);
+
+  GeneratedColumn<String> get declared =>
+      $composableBuilder(column: $table.declared, builder: (column) => column);
+
+  GeneratedColumn<double> get evidence =>
+      $composableBuilder(column: $table.evidence, builder: (column) => column);
+
+  GeneratedColumn<String> get level =>
+      $composableBuilder(column: $table.level, builder: (column) => column);
+
+  GeneratedColumn<String> get countersJson => $composableBuilder(
+    column: $table.countersJson,
+    builder: (column) => column,
+  );
+
+  GeneratedColumn<DateTime> get updatedAt =>
+      $composableBuilder(column: $table.updatedAt, builder: (column) => column);
+}
+
+class $$UserCompetencesTableTableManager
+    extends
+        RootTableManager<
+          _$AppDatabase,
+          $UserCompetencesTable,
+          UserCompetenceRow,
+          $$UserCompetencesTableFilterComposer,
+          $$UserCompetencesTableOrderingComposer,
+          $$UserCompetencesTableAnnotationComposer,
+          $$UserCompetencesTableCreateCompanionBuilder,
+          $$UserCompetencesTableUpdateCompanionBuilder,
+          (
+            UserCompetenceRow,
+            BaseReferences<
+              _$AppDatabase,
+              $UserCompetencesTable,
+              UserCompetenceRow
+            >,
+          ),
+          UserCompetenceRow,
+          PrefetchHooks Function()
+        > {
+  $$UserCompetencesTableTableManager(
+    _$AppDatabase db,
+    $UserCompetencesTable table,
+  ) : super(
+        TableManagerState(
+          db: db,
+          table: table,
+          createFilteringComposer: () =>
+              $$UserCompetencesTableFilterComposer($db: db, $table: table),
+          createOrderingComposer: () =>
+              $$UserCompetencesTableOrderingComposer($db: db, $table: table),
+          createComputedFieldComposer: () =>
+              $$UserCompetencesTableAnnotationComposer($db: db, $table: table),
+          updateCompanionCallback:
+              ({
+                Value<String> domain = const Value.absent(),
+                Value<String?> declared = const Value.absent(),
+                Value<double> evidence = const Value.absent(),
+                Value<String?> level = const Value.absent(),
+                Value<String> countersJson = const Value.absent(),
+                Value<DateTime> updatedAt = const Value.absent(),
+                Value<int> rowid = const Value.absent(),
+              }) => UserCompetencesCompanion(
+                domain: domain,
+                declared: declared,
+                evidence: evidence,
+                level: level,
+                countersJson: countersJson,
+                updatedAt: updatedAt,
+                rowid: rowid,
+              ),
+          createCompanionCallback:
+              ({
+                required String domain,
+                Value<String?> declared = const Value.absent(),
+                Value<double> evidence = const Value.absent(),
+                Value<String?> level = const Value.absent(),
+                Value<String> countersJson = const Value.absent(),
+                Value<DateTime> updatedAt = const Value.absent(),
+                Value<int> rowid = const Value.absent(),
+              }) => UserCompetencesCompanion.insert(
+                domain: domain,
+                declared: declared,
+                evidence: evidence,
+                level: level,
+                countersJson: countersJson,
+                updatedAt: updatedAt,
+                rowid: rowid,
+              ),
+          withReferenceMapper: (p0) => p0
+              .map(
+                (e) => (
+                  e.readTable<$UserCompetencesTable, UserCompetenceRow>(table),
+                  BaseReferences<
+                    _$AppDatabase,
+                    $UserCompetencesTable,
+                    UserCompetenceRow
+                  >(db, table, e),
+                ),
+              )
+              .toList(),
+          prefetchHooksCallback: null,
+        ),
+      );
+}
+
+typedef $$UserCompetencesTableProcessedTableManager =
+    ProcessedTableManager<
+      _$AppDatabase,
+      $UserCompetencesTable,
+      UserCompetenceRow,
+      $$UserCompetencesTableFilterComposer,
+      $$UserCompetencesTableOrderingComposer,
+      $$UserCompetencesTableAnnotationComposer,
+      $$UserCompetencesTableCreateCompanionBuilder,
+      $$UserCompetencesTableUpdateCompanionBuilder,
+      (
+        UserCompetenceRow,
+        BaseReferences<_$AppDatabase, $UserCompetencesTable, UserCompetenceRow>,
+      ),
+      UserCompetenceRow,
+      PrefetchHooks Function()
+    >;
+typedef $$GuardrailLogsTableCreateCompanionBuilder =
+    GuardrailLogsCompanion Function({
+      required String id,
+      Value<String?> sessionId,
+      Value<int?> turn,
+      Value<String> domain,
+      Value<String?> tier,
+      Value<String?> level,
+      Value<String> hardChecks,
+      Value<String> action,
+      Value<DateTime> at,
+      Value<int> rowid,
+    });
+typedef $$GuardrailLogsTableUpdateCompanionBuilder =
+    GuardrailLogsCompanion Function({
+      Value<String> id,
+      Value<String?> sessionId,
+      Value<int?> turn,
+      Value<String> domain,
+      Value<String?> tier,
+      Value<String?> level,
+      Value<String> hardChecks,
+      Value<String> action,
+      Value<DateTime> at,
+      Value<int> rowid,
+    });
+
+class $$GuardrailLogsTableFilterComposer
+    extends Composer<_$AppDatabase, $GuardrailLogsTable> {
+  $$GuardrailLogsTableFilterComposer({
+    required super.$db,
+    required super.$table,
+    super.joinBuilder,
+    super.$addJoinBuilderToRootComposer,
+    super.$removeJoinBuilderFromRootComposer,
+  });
+  ColumnFilters<String> get id => $composableBuilder(
+    column: $table.id,
+    builder: (column) => ColumnFilters(column),
+  );
+
+  ColumnFilters<String> get sessionId => $composableBuilder(
+    column: $table.sessionId,
+    builder: (column) => ColumnFilters(column),
+  );
+
+  ColumnFilters<int> get turn => $composableBuilder(
+    column: $table.turn,
+    builder: (column) => ColumnFilters(column),
+  );
+
+  ColumnFilters<String> get domain => $composableBuilder(
+    column: $table.domain,
+    builder: (column) => ColumnFilters(column),
+  );
+
+  ColumnFilters<String> get tier => $composableBuilder(
+    column: $table.tier,
+    builder: (column) => ColumnFilters(column),
+  );
+
+  ColumnFilters<String> get level => $composableBuilder(
+    column: $table.level,
+    builder: (column) => ColumnFilters(column),
+  );
+
+  ColumnFilters<String> get hardChecks => $composableBuilder(
+    column: $table.hardChecks,
+    builder: (column) => ColumnFilters(column),
+  );
+
+  ColumnFilters<String> get action => $composableBuilder(
+    column: $table.action,
+    builder: (column) => ColumnFilters(column),
+  );
+
+  ColumnFilters<DateTime> get at => $composableBuilder(
+    column: $table.at,
+    builder: (column) => ColumnFilters(column),
+  );
+}
+
+class $$GuardrailLogsTableOrderingComposer
+    extends Composer<_$AppDatabase, $GuardrailLogsTable> {
+  $$GuardrailLogsTableOrderingComposer({
+    required super.$db,
+    required super.$table,
+    super.joinBuilder,
+    super.$addJoinBuilderToRootComposer,
+    super.$removeJoinBuilderFromRootComposer,
+  });
+  ColumnOrderings<String> get id => $composableBuilder(
+    column: $table.id,
+    builder: (column) => ColumnOrderings(column),
+  );
+
+  ColumnOrderings<String> get sessionId => $composableBuilder(
+    column: $table.sessionId,
+    builder: (column) => ColumnOrderings(column),
+  );
+
+  ColumnOrderings<int> get turn => $composableBuilder(
+    column: $table.turn,
+    builder: (column) => ColumnOrderings(column),
+  );
+
+  ColumnOrderings<String> get domain => $composableBuilder(
+    column: $table.domain,
+    builder: (column) => ColumnOrderings(column),
+  );
+
+  ColumnOrderings<String> get tier => $composableBuilder(
+    column: $table.tier,
+    builder: (column) => ColumnOrderings(column),
+  );
+
+  ColumnOrderings<String> get level => $composableBuilder(
+    column: $table.level,
+    builder: (column) => ColumnOrderings(column),
+  );
+
+  ColumnOrderings<String> get hardChecks => $composableBuilder(
+    column: $table.hardChecks,
+    builder: (column) => ColumnOrderings(column),
+  );
+
+  ColumnOrderings<String> get action => $composableBuilder(
+    column: $table.action,
+    builder: (column) => ColumnOrderings(column),
+  );
+
+  ColumnOrderings<DateTime> get at => $composableBuilder(
+    column: $table.at,
+    builder: (column) => ColumnOrderings(column),
+  );
+}
+
+class $$GuardrailLogsTableAnnotationComposer
+    extends Composer<_$AppDatabase, $GuardrailLogsTable> {
+  $$GuardrailLogsTableAnnotationComposer({
+    required super.$db,
+    required super.$table,
+    super.joinBuilder,
+    super.$addJoinBuilderToRootComposer,
+    super.$removeJoinBuilderFromRootComposer,
+  });
+  GeneratedColumn<String> get id =>
+      $composableBuilder(column: $table.id, builder: (column) => column);
+
+  GeneratedColumn<String> get sessionId =>
+      $composableBuilder(column: $table.sessionId, builder: (column) => column);
+
+  GeneratedColumn<int> get turn =>
+      $composableBuilder(column: $table.turn, builder: (column) => column);
+
+  GeneratedColumn<String> get domain =>
+      $composableBuilder(column: $table.domain, builder: (column) => column);
+
+  GeneratedColumn<String> get tier =>
+      $composableBuilder(column: $table.tier, builder: (column) => column);
+
+  GeneratedColumn<String> get level =>
+      $composableBuilder(column: $table.level, builder: (column) => column);
+
+  GeneratedColumn<String> get hardChecks => $composableBuilder(
+    column: $table.hardChecks,
+    builder: (column) => column,
+  );
+
+  GeneratedColumn<String> get action =>
+      $composableBuilder(column: $table.action, builder: (column) => column);
+
+  GeneratedColumn<DateTime> get at =>
+      $composableBuilder(column: $table.at, builder: (column) => column);
+}
+
+class $$GuardrailLogsTableTableManager
+    extends
+        RootTableManager<
+          _$AppDatabase,
+          $GuardrailLogsTable,
+          GuardrailLogRow,
+          $$GuardrailLogsTableFilterComposer,
+          $$GuardrailLogsTableOrderingComposer,
+          $$GuardrailLogsTableAnnotationComposer,
+          $$GuardrailLogsTableCreateCompanionBuilder,
+          $$GuardrailLogsTableUpdateCompanionBuilder,
+          (
+            GuardrailLogRow,
+            BaseReferences<_$AppDatabase, $GuardrailLogsTable, GuardrailLogRow>,
+          ),
+          GuardrailLogRow,
+          PrefetchHooks Function()
+        > {
+  $$GuardrailLogsTableTableManager(_$AppDatabase db, $GuardrailLogsTable table)
+    : super(
+        TableManagerState(
+          db: db,
+          table: table,
+          createFilteringComposer: () =>
+              $$GuardrailLogsTableFilterComposer($db: db, $table: table),
+          createOrderingComposer: () =>
+              $$GuardrailLogsTableOrderingComposer($db: db, $table: table),
+          createComputedFieldComposer: () =>
+              $$GuardrailLogsTableAnnotationComposer($db: db, $table: table),
+          updateCompanionCallback:
+              ({
+                Value<String> id = const Value.absent(),
+                Value<String?> sessionId = const Value.absent(),
+                Value<int?> turn = const Value.absent(),
+                Value<String> domain = const Value.absent(),
+                Value<String?> tier = const Value.absent(),
+                Value<String?> level = const Value.absent(),
+                Value<String> hardChecks = const Value.absent(),
+                Value<String> action = const Value.absent(),
+                Value<DateTime> at = const Value.absent(),
+                Value<int> rowid = const Value.absent(),
+              }) => GuardrailLogsCompanion(
+                id: id,
+                sessionId: sessionId,
+                turn: turn,
+                domain: domain,
+                tier: tier,
+                level: level,
+                hardChecks: hardChecks,
+                action: action,
+                at: at,
+                rowid: rowid,
+              ),
+          createCompanionCallback:
+              ({
+                required String id,
+                Value<String?> sessionId = const Value.absent(),
+                Value<int?> turn = const Value.absent(),
+                Value<String> domain = const Value.absent(),
+                Value<String?> tier = const Value.absent(),
+                Value<String?> level = const Value.absent(),
+                Value<String> hardChecks = const Value.absent(),
+                Value<String> action = const Value.absent(),
+                Value<DateTime> at = const Value.absent(),
+                Value<int> rowid = const Value.absent(),
+              }) => GuardrailLogsCompanion.insert(
+                id: id,
+                sessionId: sessionId,
+                turn: turn,
+                domain: domain,
+                tier: tier,
+                level: level,
+                hardChecks: hardChecks,
+                action: action,
+                at: at,
+                rowid: rowid,
+              ),
+          withReferenceMapper: (p0) => p0
+              .map(
+                (e) => (
+                  e.readTable<$GuardrailLogsTable, GuardrailLogRow>(table),
+                  BaseReferences<
+                    _$AppDatabase,
+                    $GuardrailLogsTable,
+                    GuardrailLogRow
+                  >(db, table, e),
+                ),
+              )
+              .toList(),
+          prefetchHooksCallback: null,
+        ),
+      );
+}
+
+typedef $$GuardrailLogsTableProcessedTableManager =
+    ProcessedTableManager<
+      _$AppDatabase,
+      $GuardrailLogsTable,
+      GuardrailLogRow,
+      $$GuardrailLogsTableFilterComposer,
+      $$GuardrailLogsTableOrderingComposer,
+      $$GuardrailLogsTableAnnotationComposer,
+      $$GuardrailLogsTableCreateCompanionBuilder,
+      $$GuardrailLogsTableUpdateCompanionBuilder,
+      (
+        GuardrailLogRow,
+        BaseReferences<_$AppDatabase, $GuardrailLogsTable, GuardrailLogRow>,
+      ),
+      GuardrailLogRow,
+      PrefetchHooks Function()
+    >;
 
 class $AppDatabaseManager {
   final _$AppDatabase _db;
@@ -14733,4 +16243,8 @@ class $AppDatabaseManager {
       $$BrainWmStateTableTableManager(_db, _db.brainWmState);
   $$UserProfilesTableTableManager get userProfiles =>
       $$UserProfilesTableTableManager(_db, _db.userProfiles);
+  $$UserCompetencesTableTableManager get userCompetences =>
+      $$UserCompetencesTableTableManager(_db, _db.userCompetences);
+  $$GuardrailLogsTableTableManager get guardrailLogs =>
+      $$GuardrailLogsTableTableManager(_db, _db.guardrailLogs);
 }

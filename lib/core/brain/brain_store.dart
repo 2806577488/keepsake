@@ -246,9 +246,19 @@ class BrainStore {
   }
 
   /// U 层里**可以注入给角色**的字段：`shareable=1`，或 safety/pinned（安全字段无条件包含）。
+  ///
+  /// 排序：安全/固定注入字段在前（预算极紧时优先保留），其余按白名单顺序。
   Future<List<UserProfileEntry>> userProfileForPrompt() async {
     final rows = await listUserProfile();
-    return rows.where((row) => row.injectable).toList(growable: false);
+    final injectable =
+        rows.where((row) => row.injectable).toList(growable: false);
+    final safety = injectable
+        .where((row) => row.safety == 1 || row.pinned == 1)
+        .toList(growable: false);
+    final others = injectable
+        .where((row) => row.safety == 0 && row.pinned == 0)
+        .toList(growable: false);
+    return <UserProfileEntry>[...safety, ...others];
   }
 
   /// 写一个 U 字段（**只有显式入口会调用这里；自动抽取永远不写 U**）。
@@ -1015,6 +1025,9 @@ class BrainStore {
         // v2.3.5：U 层是**设备级**用户隐私（姓名/过敏/紧急联系人），"忘掉一切"必须连它一起清；
         // 按角色清空时不删（它是全设备共享的，不属于某一角色）。
         await db.delete(db.userProfiles).go();
+        // v2.3.6：能力档案 K + 护栏日志也是"关于这个人的数据"（用户级），全量清空一并清掉。
+        await db.delete(db.userCompetences).go();
+        await db.delete(db.guardrailLogs).go();
         return;
       }
       await (db.delete(db.memoryFacts)

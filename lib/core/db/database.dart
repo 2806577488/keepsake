@@ -619,6 +619,75 @@ class BrainWmState extends Table {
   Set<Column<Object>> get primaryKey => <Column<Object>>{sessionId};
 }
 
+/// `user_competence` — v2.3.6（P0.6）能力档案 K：**用户级**（不按角色卡、不按会话）。
+///
+/// 归属铁律：切角色不改能力档案（同一用户在不同卡下按同一水平对待）。
+/// `declared` 是用户一键覆盖（`novice/practitioner/expert`，NULL = 按证据）；
+/// `evidence` 只存派生的 E（0..0.75，可随时按衰减重算），原始计数在 `countersJson`
+/// （等价于基线的 `meta.competence.counters.<domain>`；App 没有 meta 表，故附在本行）。
+@DataClassName('UserCompetenceRow')
+class UserCompetences extends Table {
+  /// 能力域（App 暂无域角色配置，默认 `general`）。
+  TextColumn get domain => text()();
+
+  /// 用户声明档位；NULL = auto（按证据）。
+  TextColumn get declared => text().nullable()();
+
+  /// 派生证据 E（0..0.75）。
+  RealColumn get evidence => real().withDefault(const Constant(0))();
+
+  /// 合并后的最终档位（`declared` 优先，否则证据档）。
+  TextColumn get level => text().nullable()();
+
+  /// 证据原始计数（JSON：produce/confirm/reject/term/fallback/insist/lastUsedAt）。
+  TextColumn get countersJson => text().withDefault(const Constant('{}'))();
+
+  DateTimeColumn get updatedAt => dateTime().clientDefault(DateTime.now)();
+
+  /// 表名与基线一致（`user_competence`，单数；drift 默认会生成复数）。
+  @override
+  String get tableName => 'user_competence';
+
+  @override
+  Set<Column<Object>> get primaryKey => <Column<Object>>{domain};
+}
+
+/// `guardrail_log` — v2.3.6（P0.6）护栏日志：每次评估一行（可回放当时档位/硬检查/动作）。
+@DataClassName('GuardrailLogRow')
+@TableIndex(name: 'guardrail_log_at', columns: {#at})
+@TableIndex(name: 'guardrail_log_session', columns: {#sessionId, #at})
+class GuardrailLogs extends Table {
+  TextColumn get id => text()();
+
+  TextColumn get sessionId => text().nullable()();
+
+  /// 轮次（App 用消息数/轮数，可为空）。
+  IntColumn get turn => integer().nullable()();
+
+  TextColumn get domain => text().withDefault(const Constant('general'))();
+
+  /// `follow` / `prompt` / `explain`。
+  TextColumn get tier => text().nullable()();
+
+  /// `novice` / `practitioner` / `expert`。
+  TextColumn get level => text().nullable()();
+
+  /// JSON 数组：`[{kind, severity, message}]`。
+  TextColumn get hardChecks => text().withDefault(const Constant('[]'))();
+
+  /// `answer` / `confirm`。
+  TextColumn get action => text().withDefault(const Constant('answer'))();
+
+  DateTimeColumn get at => dateTime().clientDefault(DateTime.now)();
+
+  /// 表名与基线一致（`guardrail_log`，单数；drift 默认会生成复数）。
+  @override
+  String get tableName => 'guardrail_log';
+
+  @override
+  Set<Column<Object>> get primaryKey => <Column<Object>>{id};
+}
+
 // ---------------------------------------------------------------------------
 // 数据库
 // ---------------------------------------------------------------------------
@@ -644,6 +713,8 @@ class BrainWmState extends Table {
     EntityTurns,
     BrainWmState,
     UserProfiles,
+    UserCompetences,
+    GuardrailLogs,
   ],
 )
 class AppDatabase extends _$AppDatabase {
@@ -654,7 +725,7 @@ class AppDatabase extends _$AppDatabase {
   factory AppDatabase.memory() => AppDatabase(NativeDatabase.memory());
 
   @override
-  int get schemaVersion => 9;
+  int get schemaVersion => 10;
 
   @override
   MigrationStrategy get migration => MigrationStrategy(
@@ -741,6 +812,12 @@ class AppDatabase extends _$AppDatabase {
             await _tryAddColumn(m, memoryFacts, memoryFacts.nPlus);
             await _tryAddColumn(m, memoryFacts, memoryFacts.nMinus);
             await m.createTable(userProfiles);
+          }
+          if (from < 10) {
+            // v9 → v10（v0.4.57，对齐 dsh-brain v2.3.6 P0.6）：
+            // 能力档案 K（用户级）+ 护栏日志；没有列迁移，旧数据不动（幂等建表）。
+            await m.createTable(userCompetences);
+            await m.createTable(guardrailLogs);
           }
           // 兜底：缺表/缺索引补齐。注意不能直接 `m.createAll()`：
           // 老库的索引已经存在，createAll 会再次 CREATE INDEX 报

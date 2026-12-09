@@ -767,6 +767,7 @@ class BrainInjection {
     this.dropped = 0,
     this.injectedFactIds = const <String>[],
     this.explain = const <Map<String, Object?>>[],
+    this.competenceExplain,
   });
 
   /// 要追加到 system prompt 末尾的整段文本（空串表示不注入）。
@@ -793,6 +794,9 @@ class BrainInjection {
   /// v2.3.4：`recall-explain` 明细：每条注入项 `{id, kind, score, components,
   /// conf, sourceKind}`（facts 的 score/components 为 null；召回原文的 conf/sourceKind 为 null）。
   final List<Map<String, Object?>> explain;
+
+  /// v2.3.6（P0.6）：本轮护栏评估摘要（`debug` 时并入 `recall-explain`）。
+  final Map<String, Object?>? competenceExplain;
 
   bool get isEmpty => text.trim().isEmpty;
 
