@@ -1,13 +1,11 @@
 package app.keepsake.keepsake
 
 import android.app.Activity
-import android.app.PendingIntent
 import android.content.ActivityNotFoundException
 import android.content.ClipData
 import android.content.ClipboardManager
 import android.content.Context
 import android.content.Intent
-import android.content.pm.PackageInstaller
 import android.net.Uri
 import android.os.Build
 import android.os.Bundle
@@ -87,8 +85,6 @@ class MainActivity : FlutterActivity() {
     /** 装完自动拉回 App 时带在启动 Intent 上的标记（只用于提示）。 */
     private val extraUpdateReopen = "keepsake.update.reopen"
 
-    /** 拉起 App 的 PendingIntent 请求码（固定值即可，避免每次更新都多挂一个）。 */
-    private val updateReopenRequestCode = 0x4b53
 
     /**
      * 图库选图返回。
@@ -512,16 +508,10 @@ class MainActivity : FlutterActivity() {
             result.error("NEED_PERMISSION", "还没有允许「安装未知来源应用」", null)
             return
         }
-        // 优先走 PackageInstaller：commit 里挂一个启动 App 的 PendingIntent，
-        // 系统装完会按它把新版本拉回前台。旧路径（ACTION_VIEW）覆盖安装会杀掉
-        // 本进程，装完停在系统安装器或桌面——用户反馈的「更新后回不到 App」。
-        try {
-            installViaSession(apk)
-            result.success(null)
-            return
-        } catch (error: Exception) {
-            // OEM 限制 / 会话被拒 / 写入失败：退回系统安装器，至少能装上。
-        }
+        // v0.4.55：退回系统安装器（ACTION_VIEW）。0.4.53 用 PackageInstaller
+        // 会话装，结果在部分机型上「点了更新什么都不弹」——安装会话没有拉起安装器。
+        // 安装器本身最可靠；「装完自动回到 App」改由 MY_PACKAGE_REPLACED 广播做
+        //（见 UpdateRestartReceiver）。
         try {
             // authority 与 AndroidManifest.xml 的 ${applicationId}.fileprovider 一致。
             val uri = FileProvider.getUriForFile(this, "$packageName.fileprovider", apk)
@@ -537,58 +527,6 @@ class MainActivity : FlutterActivity() {
         } catch (error: Exception) {
             // FileProvider 路径不在 file_paths.xml 白名单内时也走这里（IllegalArgumentException）。
             result.error("INSTALL_FAILED", "打开安装器失败：${error.message}", null)
-        }
-    }
-
-    /**
-     * 用 [PackageInstaller] 装 APK，并在装完后把 App 自动拉回前台。
-     *
-     * 为什么要 session 而不是 `ACTION_VIEW`：覆盖安装会杀掉本进程，系统安装器
-     * 装完停在它自己的界面（不少机型直接回桌面），App 不会自己回来。commit 收一个
-     * 指向 [MainActivity] 的 Activity PendingIntent，系统装完就按它启动新版本，
-     * 用户感觉是「更新完自己回来了」。
-     */
-    private fun installViaSession(apk: File) {
-        val installer = packageManager.packageInstaller
-        val params = PackageInstaller.SessionParams(
-            PackageInstaller.SessionParams.MODE_FULL_INSTALL,
-        )
-        params.setAppPackageName(packageName)
-        val sessionId = installer.createSession(params)
-        val session = installer.openSession(sessionId)
-        try {
-            session.use { active ->
-                active.openWrite("base.apk", 0, apk.length()).use { output ->
-                    apk.inputStream().use { input -> input.copyTo(output) }
-                }
-                val reopen = Intent(this, MainActivity::class.java).apply {
-                    addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP)
-                    putExtra(extraUpdateReopen, true)
-                }
-                // 31+ 必须显式声明可变性；这里给的是显式组件 intent，用 MUTABLE
-                // 让系统能把安装结果写回来，旧版本用 IMMUTABLE。
-                val pendingFlags = PendingIntent.FLAG_UPDATE_CURRENT or
-                    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
-                        PendingIntent.FLAG_MUTABLE
-                    } else {
-                        PendingIntent.FLAG_IMMUTABLE
-                    }
-                val pending = PendingIntent.getActivity(
-                    this,
-                    updateReopenRequestCode,
-                    reopen,
-                    pendingFlags,
-                )
-                active.commit(pending.intentSender)
-            }
-        } catch (error: Exception) {
-            // 半途失败别把会话挂着（会一直占着安装名额）。
-            try {
-                installer.abandonSession(sessionId)
-            } catch (_: Exception) {
-                // 取消失败也不影响回退到系统安装器。
-            }
-            throw error
         }
     }
 

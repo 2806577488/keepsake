@@ -93,6 +93,15 @@
         android:fullBackupContent="false"
         android:requestLegacyExternalStorage="true"
         android:enableOnBackInvokedCallback="true">
+        <!-- v0.4.55：覆盖安装完成后（MY_PACKAGE_REPLACED）把 App 拉回前台。
+             只监听自己包的替换事件，exported=false。 -->
+        <receiver
+            android:name=".UpdateRestartReceiver"
+            android:exported="false">
+            <intent-filter>
+                <action android:name="android.intent.action.MY_PACKAGE_REPLACED" />
+            </intent-filter>
+        </receiver>
         <!-- L2：allowBackup=false —— 换机助手/云备份只会搬走 DB 而搬不走附件，
              恢复后会出现「会话在、图片全丢」的假完整状态，所以干脆不参与备份
              （导出走「存到手机」的 ZIP，是完整的）。 -->
