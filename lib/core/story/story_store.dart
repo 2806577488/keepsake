@@ -280,6 +280,93 @@ class StoryEvent {
   }
 }
 
+/// 模型抽取出的、等用户批准的候选（belief 或 vocabulary）。
+///
+/// 未批准前**不进注入**；批准时转换成正式信念/词条并删除候选。
+@immutable
+class StoryPendingCandidate {
+  const StoryPendingCandidate({
+    required this.id,
+    required this.storyId,
+    required this.characterId,
+    required this.kind,
+    required this.createdAt,
+    this.topic = '',
+    this.statement = '',
+    this.anchor = '',
+    this.confidence = 0.5,
+    this.term = '',
+    this.definition = '',
+    this.origin = 'model_proposed',
+  });
+
+  final String id;
+  final String storyId;
+  final String characterId;
+
+  /// `belief` | `vocabulary`。
+  final String kind;
+  final DateTime createdAt;
+
+  // belief 字段
+  final String topic;
+  final String statement;
+  final String anchor;
+  final double confidence;
+
+  // vocabulary 字段
+  final String term;
+  final String definition;
+  final String origin;
+
+  bool get isBelief => kind == 'belief';
+
+  Map<String, Object?> toJson() => <String, Object?>{
+    'id': id,
+    'story_id': storyId,
+    'character_id': characterId,
+    'kind': kind,
+    'topic': topic,
+    'statement': statement,
+    'anchor': anchor,
+    'confidence': confidence,
+    'term': term,
+    'definition': definition,
+    'origin': origin,
+    'created_at': createdAt.toIso8601String(),
+  };
+
+  static StoryPendingCandidate? fromJson(Object? raw) {
+    if (raw is! Map) return null;
+    final id = (raw['id'] ?? '').toString().trim();
+    final storyId = (raw['story_id'] ?? raw['storyId'] ?? '').toString().trim();
+    final kind = (raw['kind'] ?? '').toString().trim();
+    if (id.isEmpty || storyId.isEmpty) return null;
+    if (kind != 'belief' && kind != 'vocabulary') return null;
+    final confidence = raw['confidence'];
+    return StoryPendingCandidate(
+      id: id,
+      storyId: storyId,
+      characterId: (raw['character_id'] ?? raw['characterId'] ?? '')
+          .toString()
+          .trim(),
+      kind: kind,
+      createdAt:
+          DateTime.tryParse(
+            (raw['created_at'] ?? raw['createdAt'] ?? '').toString(),
+          ) ??
+          DateTime.now(),
+      topic: (raw['topic'] ?? '').toString(),
+      statement: (raw['statement'] ?? '').toString(),
+      anchor: (raw['anchor'] ?? '').toString(),
+      confidence: confidence is num ? confidence.toDouble() : 0.5,
+      term: (raw['term'] ?? '').toString(),
+      definition: (raw['definition'] ?? '').toString(),
+      origin: (raw['origin'] ?? 'model_proposed').toString(),
+    );
+  }
+}
+
 /// 一次读取的只读快照（UI 直接 watch 它，不暴露可变内部结构）。
 @immutable
 class StorySnapshot {
@@ -292,6 +379,7 @@ class StorySnapshot {
     required this.objects,
     required this.felt,
     required this.events,
+    this.pending = const <StoryPendingCandidate>[],
   });
 
   static const StorySnapshot empty = StorySnapshot(
@@ -318,6 +406,15 @@ class StorySnapshot {
   final List<StoryObject> objects;
   final List<StoryFelt> felt;
   final List<StoryEvent> events;
+
+  /// 由模型抽取、等用户批准的候选（未批准前不进注入）。
+  final List<StoryPendingCandidate> pending;
+
+  /// 某剧情的待批准候选。
+  List<StoryPendingCandidate> pendingOf(String storyId) => <StoryPendingCandidate>[
+    for (final row in pending)
+      if (row.storyId == storyId) row,
+  ];
 
   bool get isEmpty => stories.isEmpty;
 
@@ -403,6 +500,7 @@ class _StoryData {
     List<StoryObject>? objects,
     List<StoryFelt>? felt,
     List<StoryEvent>? events,
+    List<StoryPendingCandidate>? pending,
   }) : stories = stories ?? <StoryDoc>[],
        castBindings = castBindings ?? <StoryCastBinding>[],
        beliefs = beliefs ?? <WenyouBelief>[],
@@ -410,7 +508,8 @@ class _StoryData {
            vocabulary ?? <({String characterId, WenyouVocabulary entry})>[],
        objects = objects ?? <StoryObject>[],
        felt = felt ?? <StoryFelt>[],
-       events = events ?? <StoryEvent>[];
+       events = events ?? <StoryEvent>[],
+       pending = pending ?? <StoryPendingCandidate>[];
 
   String? currentStoryId;
   final List<StoryDoc> stories;
@@ -420,6 +519,7 @@ class _StoryData {
   final List<StoryObject> objects;
   final List<StoryFelt> felt;
   final List<StoryEvent> events;
+  final List<StoryPendingCandidate> pending;
 
   Map<String, Object?> toJson() => <String, Object?>{
     'schema': kStoryStoreSchemaVersion,
@@ -439,6 +539,7 @@ class _StoryData {
     'objects': <Object?>[for (final object in objects) object.toJson()],
     'felt': <Object?>[for (final row in felt) row.toJson()],
     'events': <Object?>[for (final event in events) event.toJson()],
+    'pending': <Object?>[for (final row in pending) row.toJson()],
   };
 
   static _StoryData fromJson(Object? raw) {
@@ -471,6 +572,10 @@ class _StoryData {
         .map(StoryEvent.fromJson)
         .whereType<StoryEvent>()
         .toList(growable: false);
+    final pending = listOf(raw['pending'])
+        .map(StoryPendingCandidate.fromJson)
+        .whereType<StoryPendingCandidate>()
+        .toList(growable: false);
     final currentStoryId = (raw['current_story_id'] ?? raw['currentStoryId'])
         ?.toString()
         .trim();
@@ -492,6 +597,7 @@ class _StoryData {
       objects: objects,
       felt: felt,
       events: events,
+      pending: pending,
     );
   }
 }
@@ -785,6 +891,183 @@ class StoryStore {
     return _flush(data);
   }
 
+  // --- pending candidates（LLM 抽取，等用户批准）---------------------------
+
+  /// 某剧情的待批准候选（未批准前不参与注入）。
+  Future<List<StoryPendingCandidate>> pendingOf(String storyId) async {
+    final data = await load();
+    return List<StoryPendingCandidate>.unmodifiable(<StoryPendingCandidate>[
+      for (final row in data.pending)
+        if (row.storyId == storyId) row,
+    ]);
+  }
+
+  /// 追加候选（去重、限量）；返回实际新增数。
+  ///
+  /// 去重口径：同剧情 + 同角色 + (belief: topic+statement；vocabulary: term)。
+  /// 已存在于正式信念/词表里的也跳过，避免重复审批。
+  Future<int> addPendingCandidates(
+    String storyId,
+    List<StoryPendingCandidate> candidates, {
+    int limit = 30,
+  }) async {
+    if (!enabled) return 0;
+    final data = await _ensureLoaded();
+    final binding = _bindingOf(data, storyId);
+    if (binding == null || candidates.isEmpty) return 0;
+
+    bool dupe(StoryPendingCandidate row) {
+      for (final existing in data.pending) {
+        if (existing.storyId != row.storyId) continue;
+        if (existing.characterId != row.characterId) continue;
+        if (existing.kind != row.kind) continue;
+        if (row.isBelief) {
+          if (existing.topic.trim() == row.topic.trim() &&
+              existing.statement.trim() == row.statement.trim()) {
+            return true;
+          }
+        } else if (existing.term.trim() == row.term.trim()) {
+          return true;
+        }
+      }
+      if (row.isBelief) {
+        for (final belief in data.beliefs) {
+          if (belief.characterId == row.characterId &&
+              belief.statement.trim() == row.statement.trim()) {
+            return true;
+          }
+        }
+      } else {
+        for (final entry in data.vocabulary) {
+          if (entry.characterId == row.characterId &&
+              entry.entry.term == row.term.trim()) {
+            return true;
+          }
+        }
+      }
+      return false;
+    }
+
+    var added = 0;
+    for (final candidate in candidates) {
+      if (data.pending.length >= limit) break;
+      final row = StoryPendingCandidate(
+        id: _newId('pending'),
+        storyId: storyId,
+        characterId: binding.characterId,
+        kind: candidate.kind,
+        createdAt: _clock(),
+        topic: candidate.topic,
+        statement: candidate.statement,
+        anchor: candidate.anchor,
+        confidence: candidate.confidence,
+        term: candidate.term,
+        definition: candidate.definition,
+        origin: candidate.origin,
+      );
+      if (dupe(row)) continue;
+      data.pending.add(row);
+      added += 1;
+    }
+    if (added == 0) return 0;
+    await _appendEventLocked(data, 'pending-candidates-added', <String, Object?>{
+      'storyId': storyId,
+      'added': added,
+    });
+    return await _flush(data) ? added : 0;
+  }
+
+  /// 批准一条候选：转成正式信念（参与注入）或已批准的词；候选行删除。
+  Future<bool> approvePending(String pendingId) async {
+    if (!enabled) return false;
+    final data = await _ensureLoaded();
+    final index = data.pending.indexWhere((row) => row.id == pendingId);
+    if (index < 0) return false;
+    final row = data.pending[index];
+    final binding = _bindingOf(data, row.storyId);
+    if (binding == null || binding.characterId != row.characterId) return false;
+
+    if (row.isBelief) {
+      final belief = createBelief(
+        characterId: row.characterId,
+        statement: row.statement,
+        anchor: row.anchor,
+        confidence: row.confidence,
+        topic: row.topic,
+        narrative: true,
+      );
+      if (belief == null) {
+        await _appendEventLocked(data, 'pending-approve-failed', <String, Object?>{
+          'kind': row.kind,
+          'id': row.id,
+          'reason': 'invalid',
+        });
+        return false;
+      }
+      data.beliefs.add(belief);
+    } else {
+      final normalized = vocabularyTerm(row.term);
+      if (normalized == null) {
+        await _appendEventLocked(data, 'pending-approve-failed', <String, Object?>{
+          'kind': row.kind,
+          'id': row.id,
+          'reason': 'invalid-term',
+        });
+        return false;
+      }
+      final exists = data.vocabulary.any(
+        (entry) =>
+            entry.characterId == row.characterId &&
+            entry.entry.term == normalized,
+      );
+      if (!exists) {
+        data.vocabulary.add((
+          characterId: row.characterId,
+          entry: WenyouVocabulary(
+            term: normalized,
+            definition: row.definition,
+            origin: originOf(row.origin),
+            approved: true,
+            createdAt: _clock(),
+          ),
+        ));
+      }
+    }
+    data.pending.removeAt(index);
+    await _appendEventLocked(data, 'pending-approved', <String, Object?>{
+      'kind': row.kind,
+      'storyId': row.storyId,
+    });
+    return _flush(data);
+  }
+
+  /// 拒绝/丢弃一条候选（只删候选，不动正式数据）。
+  Future<bool> rejectPending(String pendingId) async {
+    if (!enabled) return false;
+    final data = await _ensureLoaded();
+    final index = data.pending.indexWhere((row) => row.id == pendingId);
+    if (index < 0) return false;
+    final row = data.pending.removeAt(index);
+    await _appendEventLocked(data, 'pending-rejected', <String, Object?>{
+      'kind': row.kind,
+      'storyId': row.storyId,
+    });
+    return _flush(data);
+  }
+
+  /// 本会话已落库的叙事轮数（抽取节流用）。
+  Future<int> narrativeTurnCount(String sessionId) async {
+    if (!enabled) return 0;
+    final data = await _ensureLoaded();
+    var count = 0;
+    for (final event in data.events) {
+      if (event.kind == 'narrative-turn' && event.sessionId == sessionId) {
+        count += 1;
+      }
+    }
+    return count;
+  }
+
   // --- objects ------------------------------------------------------------
 
   Future<StoryObject?> addObject({
@@ -861,6 +1144,7 @@ class StoryStore {
     data.objects.clear();
     data.felt.clear();
     data.events.clear();
+    data.pending.clear();
     data.currentStoryId = null;
     return _flush(data);
   }
@@ -939,6 +1223,7 @@ class StoryStore {
     objects: List<StoryObject>.unmodifiable(data.objects),
     felt: List<StoryFelt>.unmodifiable(data.felt),
     events: List<StoryEvent>.unmodifiable(data.events),
+    pending: List<StoryPendingCandidate>.unmodifiable(data.pending),
   );
 
   int _idCounter = 0;

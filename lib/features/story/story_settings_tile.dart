@@ -70,6 +70,33 @@ class StorySettingsTile extends ConsumerWidget {
           trailing: const Icon(Icons.chevron_right),
           onTap: () => showWenyouTeethDialog(context, report),
         ),
+        ListTile(
+          leading: const Icon(Icons.auto_awesome_outlined),
+          title: const Text('自动抽取候选'),
+          subtitle: Text(
+            settings.storyExtractEveryNRounds <= 0
+                ? '已关闭：叙事态不会调用模型抽信念/词汇'
+                : '每 ${settings.storyExtractEveryNRounds} 轮叙事抽一次（只进待批准列表，失败静默）',
+          ),
+          trailing: DropdownButton<int>(
+            value: settings.storyExtractEveryNRounds,
+            underline: const SizedBox.shrink(),
+            items: const <DropdownMenuItem<int>>[
+              DropdownMenuItem<int>(value: 0, child: Text('关闭')),
+              DropdownMenuItem<int>(value: 3, child: Text('每 3 轮')),
+              DropdownMenuItem<int>(value: 5, child: Text('每 5 轮')),
+              DropdownMenuItem<int>(value: 10, child: Text('每 10 轮')),
+            ],
+            onChanged: enabled
+                ? (int? value) {
+                    if (value == null) return;
+                    ref
+                        .read(settingsProvider.notifier)
+                        .setStoryExtractEveryNRounds(value);
+                  }
+                : null,
+          ),
+        ),
       ],
     );
   }

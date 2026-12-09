@@ -116,6 +116,7 @@ class Settings {
     this.factScopeFilter = true,
     this.brainDebug = false,
     this.storyModeEnabled = false,
+    this.storyExtractEveryNRounds = 5,
   });
 
   const Settings.defaults() : this();
@@ -206,6 +207,12 @@ class Settings {
   /// 这里只存一个开关值，brain 层绝不读取它（见 `test/brain_sync_test.dart` 的边界断言）。
   final bool storyModeEnabled;
 
+  /// 文游：每 N 轮叙事落库后跑一次「信念/词汇候选」抽取（0 = 关闭）。
+  ///
+  /// 候选只进**待批准列表**，未批准前不参与注入；失败静默（不影响聊天）。
+  /// 默认 5 轮，范围 0..20。
+  final int storyExtractEveryNRounds;
+
   /// 大脑是否至少有开关打开。
   bool get brainAnyEnabled => memoryEnabled || moodEnabled || personaEnabled;
 
@@ -244,6 +251,7 @@ class Settings {
     bool? factScopeFilter,
     bool? brainDebug,
     bool? storyModeEnabled,
+    int? storyExtractEveryNRounds,
   }) {
     return Settings(
       systemPrompt: systemPrompt ?? this.systemPrompt,
@@ -270,6 +278,8 @@ class Settings {
       factScopeFilter: factScopeFilter ?? this.factScopeFilter,
       brainDebug: brainDebug ?? this.brainDebug,
       storyModeEnabled: storyModeEnabled ?? this.storyModeEnabled,
+      storyExtractEveryNRounds:
+          storyExtractEveryNRounds ?? this.storyExtractEveryNRounds,
     );
   }
 
@@ -298,6 +308,7 @@ class Settings {
     'fact_scope_filter': factScopeFilter,
     'brain_debug': brainDebug,
     'story_mode_enabled': storyModeEnabled,
+    'story_extract_every_rounds': storyExtractEveryNRounds,
   };
 
   /// 容错解析：缺字段用默认值；snake/camel 都接受。
@@ -343,6 +354,13 @@ class Settings {
       brainDebug: _bool(json, 'brain_debug', 'brainDebug') ?? false,
       storyModeEnabled:
           _bool(json, 'story_mode_enabled', 'storyModeEnabled') ?? false,
+      storyExtractEveryNRounds: ((_int(
+                json,
+                'story_extract_every_rounds',
+                'storyExtractEveryNRounds',
+              ) ??
+              5))
+          .clamp(0, 20),
     );
   }
 
@@ -375,7 +393,8 @@ class Settings {
       other.caseSymptomTerms == caseSymptomTerms &&
       other.factScopeFilter == factScopeFilter &&
       other.brainDebug == brainDebug &&
-      other.storyModeEnabled == storyModeEnabled;
+      other.storyModeEnabled == storyModeEnabled &&
+      other.storyExtractEveryNRounds == storyExtractEveryNRounds;
 
   @override
   int get hashCode => Object.hashAll(<Object?>[
@@ -402,6 +421,7 @@ class Settings {
     factScopeFilter,
     brainDebug,
     storyModeEnabled,
+    storyExtractEveryNRounds,
   ]);
 
   @override
@@ -496,6 +516,7 @@ class SettingsStore extends ChangeNotifier {
     bool? factScopeFilter,
     bool? brainDebug,
     bool? storyModeEnabled,
+    int? storyExtractEveryNRounds,
   }) => update(
     _value.copyWith(
       systemPrompt: systemPrompt,
@@ -521,6 +542,7 @@ class SettingsStore extends ChangeNotifier {
       factScopeFilter: factScopeFilter,
       brainDebug: brainDebug,
       storyModeEnabled: storyModeEnabled,
+      storyExtractEveryNRounds: storyExtractEveryNRounds,
     ),
   );
 
@@ -644,6 +666,10 @@ class SettingsController extends Notifier<Settings> {
   /// 文游（可选插件）占位开关：**只存值，本轮没有任何逻辑读取它**。
   Future<void> setStoryModeEnabled(bool enabled) =>
       store.patch(storyModeEnabled: enabled);
+
+  /// 文游：每 N 轮叙事落库后抽取一次候选（0 = 关闭；范围 0..20）。
+  Future<void> setStoryExtractEveryNRounds(int rounds) =>
+      store.patch(storyExtractEveryNRounds: rounds.clamp(0, 20));
 
   Future<void> reset() => store.reset();
 }

@@ -115,6 +115,11 @@ class _StoryScreenState extends ConsumerState<StoryScreen> {
     final List<WenyouVocabulary> vocabulary = _snap.vocabularyOf(
       cast?.characterId,
     );
+    final List<StoryPendingCandidate> pending = <StoryPendingCandidate>[
+      for (final StoryPendingCandidate row
+          in _snap.pendingOf(story?.id ?? ''))
+        if (cast == null || row.characterId == cast.characterId) row,
+    ];
     final WenyouFixtureReport teeth = builtinWenyouVoiceReport;
 
     return ListView(
@@ -286,6 +291,50 @@ class _StoryScreenState extends ConsumerState<StoryScreen> {
                                   child: const Text('批准'),
                                 ),
                         ),
+                  ],
+                ),
+        ),
+        _Section(
+          title: '待批准（模型抽取的候选）',
+          trailing: pending.isEmpty
+              ? null
+              : Text(
+                  '${pending.length} 条',
+                  style: theme.textTheme.bodySmall,
+                ),
+          child: pending.isEmpty
+              ? const Text('暂无候选。开启「自动抽取候选」后，叙事态每 N 轮会抽一次；候选必须你批准才会参与注入。')
+              : Column(
+                  crossAxisAlignment: CrossAxisAlignment.stretch,
+                  children: <Widget>[
+                    for (final StoryPendingCandidate item in pending)
+                      ListTile(
+                        dense: true,
+                        contentPadding: EdgeInsets.zero,
+                        title: Text(
+                          item.isBelief ? '信念：${item.statement}' : '词：${item.term}',
+                        ),
+                        subtitle: Text(
+                          item.isBelief
+                              ? 'anchor: ${item.anchor} · 确信 ${(item.confidence * 100).round()}%'
+                              : '${item.definition.isEmpty ? '（无解释）' : item.definition}'
+                                    ' · 来源 ${WenyouVocabulary.originName(item.origin)}',
+                        ),
+                        trailing: Row(
+                          mainAxisSize: MainAxisSize.min,
+                          children: <Widget>[
+                            TextButton(
+                              onPressed: () => _approvePending(item),
+                              child: const Text('批准'),
+                            ),
+                            IconButton(
+                              tooltip: '丢弃',
+                              icon: const Icon(Icons.close, size: 18),
+                              onPressed: () => _rejectPending(item),
+                            ),
+                          ],
+                        ),
+                      ),
                   ],
                 ),
         ),
@@ -837,6 +886,24 @@ class _StoryScreenState extends ConsumerState<StoryScreen> {
     final StoryDoc? story = _snap.currentStory;
     if (story == null) return;
     await _store?.approveVocabulary(storyId: story.id, term: term);
+    await _reload();
+  }
+
+  // --- 待批准候选（模型抽取）----------------------------------------------
+
+  Future<void> _approvePending(StoryPendingCandidate candidate) async {
+    final bool ok = await (_store?.approvePending(candidate.id) ?? false);
+    if (!mounted) return;
+    if (!ok) {
+      _toast('批准失败（候选不合法或演员卡已变更）');
+      return;
+    }
+    _toast(candidate.isBelief ? '已批准为信念' : '已批准为词');
+    await _reload();
+  }
+
+  Future<void> _rejectPending(StoryPendingCandidate candidate) async {
+    await _store?.rejectPending(candidate.id);
     await _reload();
   }
 
