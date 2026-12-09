@@ -1221,7 +1221,11 @@ class AppDatabase extends _$AppDatabase {
 
   /// 按消息正文 LIKE 命中，返回消息 + 所属会话标题；
   /// 另外把「标题命中」作为 `messageId == ''` 的条目追加（UI 文案「标题匹配 · 」）。
-  Future<List<SessionSearchHit>> searchSessions(String q, {int limit = 50}) async {
+  ///
+  /// [limit] 是**候选**条数：LIKE 打在 blocks JSON 上，会连思考过程一起命中，
+  /// 调用方（`sessionSearchResultsProvider`）还要按可见正文再筛一次，所以这里
+  /// 多取一些（默认 200），筛选后再截到 50。
+  Future<List<SessionSearchHit>> searchSessions(String q, {int limit = 200}) async {
     final query = q.trim();
     if (query.isEmpty) return const <SessionSearchHit>[];
     final pattern = '%${_escapeLike(query)}%';
