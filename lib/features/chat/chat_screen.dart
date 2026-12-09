@@ -942,115 +942,6 @@ class _ChatScreenState extends ConsumerState<ChatScreen> {
     _toast('已复制');
   }
 
-  /// 长按菜单：复制 / 编辑 / 删除 / 重新生成。
-  Future<void> _showMessageMenu(ChatMessage message) async {
-    final isUser = message.isUser;
-    final isAssistant = message.isAssistant;
-    // 为什么：弹层底色 / 内距 / 危险色一律走 token（A 清透 / E 纸感 / H 墨色 同一套代码）。
-    final skin = KeepsakeSkinColors.of(context);
-    await showModalBottomSheet<void>(
-      context: context,
-      // 为什么：抓手自己画（36×4 token + 上下 8 留白），关掉主题自带的 32×4。
-      showDragHandle: false,
-      shape: RoundedRectangleBorder(borderRadius: skin.rSheetTop),
-      builder: (BuildContext sheetContext) {
-        return SafeArea(
-          child: Padding(
-            // 弹层内距 20（sheetPadding）。
-            padding: const EdgeInsets.only(
-              bottom: KeepsakeTheme.sheetPadding,
-            ),
-            child: Column(
-              mainAxisSize: MainAxisSize.min,
-              children: <Widget>[
-                const _SheetGrabber(),
-                ListTile(
-                  leading: Icon(
-                    skin.icon(
-                      filled: Icons.content_copy,
-                      outlined: Icons.content_copy_outlined,
-                    ),
-                  ),
-                  title: const Text('复制'),
-                  onTap: () {
-                    Navigator.of(sheetContext).pop();
-                    unawaited(_copyMessage(message));
-                  },
-                ),
-                if (isUser)
-                  ListTile(
-                    leading: Icon(
-                      skin.icon(
-                        filled: Icons.edit_outlined,
-                        outlined: Icons.edit_outlined,
-                      ),
-                    ),
-                    title: const Text('编辑'),
-                    subtitle: const Text('以这条回复的问题重新生成一版，旧回答会留在分支里'),
-                    onTap: () {
-                      Navigator.of(sheetContext).pop();
-                      unawaited(_editMessage(message));
-                    },
-                  ),
-                if (isAssistant)
-                  ListTile(
-                    leading: Icon(
-                      skin.icon(
-                        filled: Icons.refresh,
-                        outlined: Icons.refresh,
-                      ),
-                    ),
-                    title: const Text('重新生成'),
-                    subtitle: const Text('以这条回复的问题重新生成一版，旧回答会留在分支里'),
-                    onTap: () {
-                      Navigator.of(sheetContext).pop();
-                      unawaited(_controller.regenerate(message.id));
-                    },
-                  ),
-                if (message.hasBranches)
-                  ListTile(
-                    leading: Icon(
-                      skin.icon(
-                        filled: Icons.call_split,
-                        outlined: Icons.call_split_outlined,
-                      ),
-                    ),
-                    title: const Text('切换分支'),
-                    subtitle: Text(
-                      '第 ${message.branchIndex} / ${message.branchCount} 个分支',
-                    ),
-                    onTap: () {
-                      Navigator.of(sheetContext).pop();
-                      unawaited(_showBranchPicker(message));
-                    },
-                  ),
-                // 危险操作：底 errBg + 字/图标 onErrBg（§5 危险操作按下不发黑、只换色）。
-                ListTile(
-                  tileColor: skin.c.errBg,
-                  leading: Icon(
-                    skin.icon(
-                      filled: Icons.delete_outline,
-                      outlined: Icons.delete_outline,
-                    ),
-                    color: skin.c.onErrBg,
-                  ),
-                  title: Text(
-                    '删除',
-                    style: TextStyle(color: skin.c.onErrBg),
-                  ),
-                  onTap: () {
-                    Navigator.of(sheetContext).pop();
-                    unawaited(_confirmDeleteMessage(message));
-                  },
-                ),
-              ],
-            ),
-          ),
-        );
-      },
-    );
-  }
-
   Future<void> _editMessage(ChatMessage message) async {
     final controller = TextEditingController(text: message.plainText);
     final next = await showDialog<String>(
@@ -1117,46 +1008,6 @@ class _ChatScreenState extends ConsumerState<ChatScreen> {
     );
     if (confirmed != true) return;
     await _controller.deleteMessage(message.id);
-  }
-
-  /// 分支选择弹窗（上一个/下一个分支逐步切换）。
-  Future<void> _showBranchPicker(ChatMessage message) async {
-    final picked = await showDialog<int>(
-      context: context,
-      builder: (BuildContext dialogContext) {
-        // 为什么：分支选择是对话框（dialog 用四角 s.rSheet），不是底部弹层。
-        final skin = KeepsakeSkinColors.of(dialogContext);
-        return AlertDialog(
-          shape: RoundedRectangleBorder(borderRadius: skin.rSheet),
-          title: const Text('切换分支'),
-          content: Text(
-            '当前第 ${message.branchIndex} / ${message.branchCount} 个分支。',
-          ),
-          actions: <Widget>[
-            TextButton(
-              onPressed: () => Navigator.of(dialogContext).pop(),
-              child: const Text('取消'),
-            ),
-            FilledButton(
-              onPressed: message.canPrevBranch
-                  ? () => Navigator.of(dialogContext).pop(-1)
-                  : null,
-              child: const Text('上一个分支'),
-            ),
-            FilledButton(
-              onPressed: message.canNextBranch
-                  ? () => Navigator.of(dialogContext).pop(1)
-                  : null,
-              child: const Text('下一个分支'),
-            ),
-          ],
-        );
-      },
-    );
-    if (picked == null) return;
-    await _controller.switchBranch(message.id, picked);
-    // 分支切换会换掉链尾（可能变短），回到最新一条最直观。
-    _jumpToBottom();
   }
 
   /// 打开搜索结果链接。
@@ -1271,14 +1122,20 @@ class _ChatScreenState extends ConsumerState<ChatScreen> {
     ChatUiState state,
     ChatMessage message,
     int index,
-  ) {    final isLast = index == state.messages.length - 1;
+  ) {
+    final isLast = index == state.messages.length - 1;
     // E-07：每条气泡独立重绘边界——流式时只有正在生成的那条会重绘，
     // 已完成的消息不跟着一起重排版。
     return RepaintBoundary(
       child: _MessageBubble(
         message: message,
-        onLongPress: () => unawaited(_showMessageMenu(message)),
         onCopy: () => unawaited(_copyMessage(message)),
+        // v0.4.54：用户消息的动作条直接给「编辑重发」，不再靠长按弹菜单
+        //（长按已经被正文选择占用，菜单很难按出来）。
+        onEdit: message.isUser
+            ? () => unawaited(_editMessage(message))
+            : null,
+        onDelete: () => unawaited(_confirmDeleteMessage(message)),
         onOpenLink: (String text, String? href, String title) =>
             unawaited(_openLink(href)),
         onPrevBranch: message.canPrevBranch
@@ -1917,10 +1774,11 @@ class _ModelSheetState extends ConsumerState<_ModelSheet> {
 class _MessageBubble extends StatelessWidget {
   const _MessageBubble({
     required this.message,
-    required this.onLongPress,
     required this.onCopy,
     required this.onOpenLink,
     required this.onToast,
+    required this.onDelete,
+    this.onEdit,
     this.onPrevBranch,
     this.onNextBranch,
     this.onRegenerate,
@@ -1930,10 +1788,15 @@ class _MessageBubble extends StatelessWidget {
   });
 
   final ChatMessage message;
-  final VoidCallback onLongPress;
   final VoidCallback onCopy;
   final void Function(String text, String? href, String title) onOpenLink;
   final void Function(String message) onToast;
+
+  /// 用户消息：打开编辑框改完重发（v0.4.54，动作条上的显式入口）。
+  final VoidCallback? onEdit;
+
+  /// 删除这条消息（及其之后的分支）。
+  final VoidCallback onDelete;
   final VoidCallback? onPrevBranch;
   final VoidCallback? onNextBranch;
   final VoidCallback? onRegenerate;
@@ -1968,17 +1831,18 @@ class _MessageBubble extends StatelessWidget {
     final showBody =
         message.text.trim().isNotEmpty ||
         (!isUser && message.blocks.isNotEmpty);
-    final hasFooter =
-        message.isAssistant &&
-        (message.plainText.isNotEmpty || message.streaming || message.error);
+    // v0.4.54：用户气泡也给动作条（至少「复制 / 更多」）。长按菜单要跟正文
+    // 选择竞争，光靠长按经常按不出来，得有个固定入口。
+    final hasFooter = isUser ||
+        message.plainText.isNotEmpty ||
+        message.streaming ||
+        message.error;
     final hasBranches = message.hasBranches;
 
     // 气泡内 padding 归零（设计稿 MessageBubbleShell）：横向内边距交给
     // 每个子项自己带，代码块才能「通栏出血」贴到气泡内缘（Container 不吃负 margin）。
-    final bubble = GestureDetector(
-      onLongPress: onLongPress,
-      child: Container(
-        decoration: BoxDecoration(
+    final bubble = Container(
+      decoration: BoxDecoration(
           color: bubbleColor,
           borderRadius: radius,
           // 为什么：错误气泡用红描边；普通气泡只有 E 有 1px 发丝描边（其余皮肤 hairlineBorder 为 null）。
@@ -2087,7 +1951,6 @@ class _MessageBubble extends StatelessWidget {
             SizedBox(height: padTop),
           ],
         ),
-      ),
     );
 
     // 气泡宽 76% 封顶（README §4.3）：窄屏/折叠屏都按屏宽比例封顶。
@@ -2119,7 +1982,7 @@ class _MessageBubble extends StatelessWidget {
     // 动作条：朗读 / 复制 / 重答 / 分支，图标 15、文字 12、图标↔文字 5、
     // 项间距 16、整行左缩进 30（SPEC §4.4）。
     List<Widget> actionItems() => <Widget>[
-      if (message.plainText.isNotEmpty) _SpeakAction(
+      if (!isUser && message.plainText.isNotEmpty) _SpeakAction(
         text: message.plainText,
         onToast: onToast,
       ),
@@ -2131,11 +1994,11 @@ class _MessageBubble extends StatelessWidget {
         label: '复制',
         onTap: onCopy,
       ),
-      if (onRegenerate != null)
+      if (!isUser && onRegenerate != null)
         _RegenerateButton(
           onPressed: message.streaming ? null : onRegenerate,
         ),
-      if (hasBranches)
+      if (!isUser && hasBranches)
         _ActionItem(
           icon: skin.icon(
             filled: Icons.call_split,
@@ -2148,6 +2011,24 @@ class _MessageBubble extends StatelessWidget {
               ? onNextBranch
               : (message.canPrevBranch ? onPrevBranch : null),
         ),
+      // v0.4.54：去掉长按弹的底部菜单——长按已经被正文选择占用，菜单经常按不
+      // 出来。改成动作条上的显式入口：用户消息给「编辑重发」，删除也不再藏着。
+      if (onEdit != null)
+        _ActionItem(
+          icon: Icons.edit_outlined,
+          label: '编辑重发',
+          emphasis: true,
+          tooltip: '修改这条问题，重新生成一版回答（旧回答留在分支里）',
+          onTap: onEdit,
+        ),
+      _ActionItem(
+        icon: skin.icon(
+          filled: Icons.delete_outline,
+          outlined: Icons.delete_outline,
+        ),
+        label: '删除',
+        onTap: onDelete,
+      ),
     ];
     final items = hasFooter ? actionItems() : const <Widget>[];
     final footer = items.isEmpty
@@ -2157,14 +2038,13 @@ class _MessageBubble extends StatelessWidget {
               top: 4,
               left: KeepsakeTheme.actionIndent,
             ),
-            child: Row(
-              mainAxisSize: MainAxisSize.min,
-              children: <Widget>[
-                for (int i = 0; i < items.length; i++) ...<Widget>[
-                  if (i > 0) const SizedBox(width: KeepsakeTheme.actionSpacing),
-                  items[i],
-                ],
-              ],
+            // 用 Wrap 而不是 Row：动作项加到「更多」后，窄屏 / 大字体下
+            // Row 会横向溢出（黄黑条），Wrap 直接换行。
+            child: Wrap(
+              spacing: KeepsakeTheme.actionSpacing,
+              runSpacing: 4,
+              crossAxisAlignment: WrapCrossAlignment.center,
+              children: items,
             ),
           );
 
@@ -4015,6 +3895,7 @@ class _ActionItem extends StatelessWidget {
     required this.label,
     this.onTap,
     this.tooltip,
+    this.emphasis = false,
   });
 
   final IconData icon;
@@ -4022,12 +3903,18 @@ class _ActionItem extends StatelessWidget {
   final VoidCallback? onTap;
   final String? tooltip;
 
+  /// 主操作（例如「编辑重发」）：用主题主色画，比普通动作更显眼。
+  final bool emphasis;
+
   @override
   Widget build(BuildContext context) {
     final skin = KeepsakeSkinColors.of(context);
     final enabled = onTap != null;
     // 为什么：禁用只降透明度，不改尺寸（拍板稿 §5 规则 1：状态切换不位移）。
-    final color = enabled ? skin.c.onV : skin.c.onV.withValues(alpha: 0.4);
+    final baseColor = emphasis
+        ? Theme.of(context).colorScheme.primary
+        : skin.c.onV;
+    final color = enabled ? baseColor : baseColor.withValues(alpha: 0.4);
     final item = InkResponse(
       // 为什么：去掉 44×44 的大触达框，改为贴合内容的小触达（水波仍由 InkResponse 给）。
       onTap: onTap,
