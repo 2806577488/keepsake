@@ -1473,8 +1473,12 @@ class _SearchResults extends ConsumerWidget {
         ),
         onTap: () => Navigator.of(context).push<void>(
           MaterialPageRoute<void>(
-            builder: (_) =>
-                ChatScreen(sessionId: hit.sessionId, initialTitle: sessionTitle),
+            builder: (_) => ChatScreen(
+              sessionId: hit.sessionId,
+              initialTitle: sessionTitle,
+              // v0.4.50：点搜索结果要直接定位到命中的那条消息。
+              focusMessageId: hit.messageId,
+            ),
           ),
         ),
       ),
