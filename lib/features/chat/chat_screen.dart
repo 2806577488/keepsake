@@ -36,6 +36,8 @@ import '../../core/chat/attachments.dart' show AttachmentRules;
 import '../../core/chat/image_util.dart' show imageSizeOf;
 import '../../core/export/exporter.dart' show exportSubsetToFile;
 import '../../core/providers.dart';
+import '../../core/story/story_session_meta.dart';
+import '../../core/story/story_store.dart' show storyStoreProvider;
 // 为什么：chip 的图标 15 / 字号 12 只在 token 层有常量，页面里写死会和三套皮肤脱节。
 import '../../core/skin_tokens.dart' show kChipFontSize, kChipIconSize;
 import '../../core/theme.dart'
@@ -422,10 +424,23 @@ class _ChatScreenState extends ConsumerState<ChatScreen> {
     _toast('已停止');
   }
 
-  /// 附件入口：底部菜单「图片 / 文件」。
+  /// 附件入口：底部菜单「图片 / 文件 / 叙事态」。
   Future<void> _showAttachMenu() async {
     if (!_attachAllowed()) return;
     final theme = Theme.of(context);
+    // 「叙事态」只有文游插件开着时才有意义；读一次当前会话标记给开关用。
+    final Settings settings = ref.read(settingsProvider);
+    final bool storyEnabled = settings.storyModeEnabled;
+    bool narrative = false;
+    if (storyEnabled) {
+      try {
+        narrative = await StorySessionMeta(store: ref.read(storyStoreProvider))
+            .isNarrative(widget.sessionId);
+      } catch (_) {
+        narrative = false;
+      }
+    }
+    if (!mounted) return;
     await showModalBottomSheet<void>(
       context: context,
       // 为什么：抓手由 [_SheetGrabber] 按 token（36×4）自己画，主题自带的那套会被叠成两根。
@@ -459,11 +474,67 @@ class _ChatScreenState extends ConsumerState<ChatScreen> {
                 unawaited(_pickFiles());
               },
             ),
+            // v0.4.57：文游「叙事态」开关放到这里（用户要求在「+」里，不再另开入口）。
+            ListTile(
+              leading: Icon(
+                Icons.theater_comedy_outlined,
+                color: storyEnabled
+                    ? theme.colorScheme.primary
+                    : theme.colorScheme.onSurfaceVariant.withValues(alpha: 0.4),
+              ),
+              title: Text(
+                '叙事态（文游）',
+                style: TextStyle(
+                  color: storyEnabled
+                      ? null
+                      : theme.colorScheme.onSurfaceVariant.withValues(alpha: 0.5),
+                ),
+              ),
+              subtitle: Text(
+                !storyEnabled
+                    ? '先在 设置 → 文游 打开「文游模式」'
+                    : narrative
+                    ? '当前：叙事态 · 按角色口吻回复，记忆只读不写'
+                    : '当前：普通聊天 · 打开后本会话按剧情回复',
+              ),
+              trailing: Switch(
+                value: narrative,
+                onChanged: storyEnabled
+                    ? (bool value) {
+                        Navigator.of(sheetContext).pop();
+                        unawaited(_setNarrative(value));
+                      }
+                    : null,
+              ),
+              onTap: storyEnabled
+                  ? () {
+                      Navigator.of(sheetContext).pop();
+                      unawaited(_setNarrative(!narrative));
+                    }
+                  : null,
+            ),
             const SizedBox(height: 8),
           ],
         ),
       ),
     );
+  }
+
+  /// 切换当前会话的叙事态（文游）。插件关闭时提示去设置里打开。
+  Future<void> _setNarrative(bool enabled) async {
+    try {
+      final bool ok = await StorySessionMeta(
+        store: ref.read(storyStoreProvider),
+      ).setNarrative(widget.sessionId, enabled: enabled);
+      if (!mounted) return;
+      if (!ok) {
+        _toast('文游未开启：先在 设置 → 文游 打开「文游模式」');
+        return;
+      }
+      _toast(enabled ? '已切到叙事态（文游）' : '已切回普通聊天');
+    } catch (error) {
+      if (mounted) _toast('切换叙事态失败：$error');
+    }
   }
 
   /// 图片入口：拍照 / 相册。
