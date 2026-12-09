@@ -341,6 +341,9 @@ class BrainService {
                 at: DateTime.now(),
               ),
             ],
+            // v2.3.3 透传：匿名病例开关 + 症状词表（设置里可改）。
+            caseAnchorEnabled: config.caseAnchorEnabled,
+            caseSymptomTerms: config.caseSymptomTerms,
           );
         } catch (_) {
           // 实体抽取失败不影响整理

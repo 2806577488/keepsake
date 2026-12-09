@@ -1411,6 +1411,9 @@ class ChatController extends Notifier<ChatUiState> {
                 characterId: character.id,
                 sessionId: _sessionId,
                 text: _lastUserTextOf(history),
+                // v2.3.3：没有名字时按「症状 + 患者语境」认人（设置可关/可配词表）。
+                caseAnchorEnabled: brainConfig.caseAnchorEnabled,
+                caseSymptomTerms: brainConfig.caseSymptomTerms,
               );
           final room = injectionRoom(brainConfig, systemContent.length);
           if (room > 0) {
@@ -1509,11 +1512,14 @@ class ChatController extends Notifier<ChatUiState> {
     return configured;
   }
 
-  /// 设置 → 大脑配置（只搬三个开关；细项用 `BrainConfig` 默认值）。
+  /// 设置 → 大脑配置（只搬开关；细项用 `BrainConfig` 默认值）。
   BrainConfig _brainConfig(Settings settings) => BrainConfig(
         memoryEnabled: settings.memoryEnabled,
         moodEnabled: settings.moodEnabled,
         personaEnabled: settings.personaEnabled,
+        // v2.3.3 匿名病例：词表可配（空串 → 内置默认词表）。
+        caseAnchorEnabled: settings.caseAnchorEnabled,
+        caseSymptomTerms: parseCaseSymptomTerms(settings.caseSymptomTerms),
       );
 
   /// 历史里最后一条 user 文本（本轮输入）。

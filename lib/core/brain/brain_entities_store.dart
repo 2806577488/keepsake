@@ -102,10 +102,19 @@ class BrainEntityStore {
     String characterId,
     String text, {
     int limit = 2,
+    String? sessionId,
   }) async {
     if (text.trim().isEmpty) return const <EntityRow>[];
+    final scopedSession = (sessionId ?? '').trim();
     final hits = <({EntityRow entity, int length})>[];
     for (final row in await listForCharacter(characterId)) {
+      // v2.3.3：匿名病例只在**它自己的会话**里可见。跨会话即使说了同样的症状，
+      // 也不能把上一场对话的病例当成"这个人"（设计上不做跨会话病例匹配）。
+      if (row.kind == 'case' &&
+          scopedSession.isNotEmpty &&
+          (row.sessionId ?? '').trim() != scopedSession) {
+        continue;
+      }
       final names = <String>[
         row.name,
         ..._decodeAliases(row.aliasesJson),
@@ -189,6 +198,7 @@ class BrainEntityStore {
         .get();
     return EntityProfileView(
       name: entity.name,
+      kind: entity.kind,
       kindLabel: kindLabelOf(entity.kind),
       facts: <EntityFactView>[
         for (final row in facts)
@@ -236,14 +246,211 @@ class BrainEntityStore {
     return row;
   }
 
+  // -------------------------------------------------------------------------
+  // v2.3.3：匿名病例（没有名字时按「症状 + 患者语境」建的本会话对象）
+  // -------------------------------------------------------------------------
+
+  /// 本会话最近建的一个匿名病例（没有就 null）。
+  ///
+  /// `kind='case' AND session_id=本会话`：同名症状在不同会话**不会**被复用成
+  /// 同一个病例（没有名字就没有跨会话身份）。
+  Future<EntityRow?> sessionCase(String characterId, String sessionId) async {
+    final key = sessionId.trim();
+    if (key.isEmpty) return null;
+    return (_db.select(_db.entities)
+          ..where(
+            (t) =>
+                t.characterId.equals(characterId) &
+                t.kind.equals('case') &
+                t.sessionId.equals(key),
+          )
+          ..orderBy(<OrderClauseGenerator<$EntitiesTable>>[
+            (t) => OrderingTerm.desc(t.updatedAt),
+          ])
+          ..limit(1))
+        .getSingleOrNull();
+  }
+
+  /// 本会话「眼下在说」的匿名病例（**焦点里的 case**；没有就 null）。
+  ///
+  /// 注意不是「最近创建的那个」：换人后焦点会切走，升级后焦点会切到具名实体。
+  Future<EntityRow?> currentCase(
+    String characterId,
+    String sessionId, {
+    Duration ttl = const Duration(minutes: 30),
+  }) async {
+    for (final entity in await focusEntities(characterId, sessionId, ttl: ttl)) {
+      if (entity.kind == 'case') return entity;
+    }
+    return null;
+  }
+
+  /// 建一个匿名病例（`kind='case'`、名字=症状锚、`sessionId`=本会话），并把焦点切到它。
+  Future<EntityRow?> _createCase({
+    required String characterId,
+    required String sessionId,
+    required String anchor,
+  }) async {
+    final key = sessionId.trim();
+    final cleanAnchor = flattenText(anchor, maxChars: 24);
+    if (key.isEmpty || cleanAnchor.isEmpty) return null;
+    final now = DateTime.now();
+    final row = EntityRow(
+      id: _uuid.v4(),
+      characterId: characterId,
+      kind: 'case',
+      name: cleanAnchor,
+      aliasesJson: '[]',
+      sessionId: key,
+      createdAt: now,
+      updatedAt: now,
+      lastSeenAt: now,
+    );
+    await _db.into(_db.entities).insert(row);
+    // 建出来就记为「眼下在说谁」：下一轮「他/这个」才能接回本病例。
+    await rememberFocus(characterId, key, <String>[row.id]);
+    return row;
+  }
+
+  /// 确保本会话有「当前病例」：没有就按锚建；显式换人（另一个/换个…）就再建一个。
+  Future<EntityRow?> ensureSessionCase({
+    required String characterId,
+    required String sessionId,
+    required String anchor,
+    bool switched = false,
+  }) async {
+    final key = sessionId.trim();
+    if (key.isEmpty) return null;
+    final existing = await sessionCase(characterId, key);
+    if (existing == null) {
+      return _createCase(
+        characterId: characterId,
+        sessionId: key,
+        anchor: anchor,
+      );
+    }
+    if (!switched) {
+      final now = DateTime.now();
+      await (_db.update(_db.entities)..where((t) => t.id.equals(existing.id)))
+          .write(
+        EntitiesCompanion(
+          updatedAt: Value(now),
+          lastSeenAt: Value(now),
+        ),
+      );
+      return existing;
+    }
+    return _createCase(
+      characterId: characterId,
+      sessionId: key,
+      anchor: anchor,
+    );
+  }
+
+  /// 后来知道了名字：把本会话匿名病例的轮次/要点**整体迁移**到具名实体，
+  /// 删掉病例，焦点切到具名实体。
+  ///
+  /// - 轮次：`entity_turns` 主键是 `(entityId, messageId)`，`insertOrIgnore` 天然去重；
+  /// - 要点：同文本不重复搬（目标已有同文本 → 直接删源）；
+  /// - 其它会话/其它病例完全不动（不猜测）。
+  ///
+  /// @returns 迁移的关联条数（轮次 + 要点）。
+  Future<int> upgradeCaseToEntity({
+    required String characterId,
+    required String caseId,
+    required String entityId,
+  }) async {
+    if (caseId == entityId) return 0;
+    var moved = 0;
+    await _db.transaction(() async {
+      final caseEntity = await (_db.select(_db.entities)
+            ..where((t) => t.id.equals(caseId)))
+          .getSingleOrNull();
+      if (caseEntity == null ||
+          caseEntity.characterId != characterId ||
+          caseEntity.kind != 'case') {
+        return;
+      }
+      final target = await (_db.select(_db.entities)
+            ..where((t) => t.id.equals(entityId)))
+          .getSingleOrNull();
+      if (target == null || target.characterId != characterId) return;
+
+      // 轮次：先搬到目标（重复的自然忽略），再删病例的。
+      final turns = await (_db.select(_db.entityTurns)
+            ..where((t) => t.entityId.equals(caseId)))
+          .get();
+      for (final turn in turns) {
+        await _db.into(_db.entityTurns).insert(
+              EntityTurnRow(
+                characterId: characterId,
+                entityId: entityId,
+                messageId: turn.messageId,
+                snippet: turn.snippet,
+                at: turn.at,
+              ),
+              mode: InsertMode.insertOrIgnore,
+            );
+        moved += 1;
+      }
+      await (_db.delete(_db.entityTurns)
+            ..where((t) => t.entityId.equals(caseId)))
+          .go();
+
+      // 要点：同文本去重后改挂到具名实体。
+      final targetTexts = <String>{
+        for (final row in await (_db.select(_db.entityFacts)
+              ..where((t) => t.entityId.equals(entityId)))
+            .get())
+          row.factText,
+      };
+      final facts = await (_db.select(_db.entityFacts)
+            ..where((t) => t.entityId.equals(caseId)))
+          .get();
+      for (final fact in facts) {
+        if (targetTexts.contains(fact.factText)) {
+          await (_db.delete(_db.entityFacts)
+                ..where((t) => t.id.equals(fact.id)))
+              .go();
+          continue;
+        }
+        await (_db.update(_db.entityFacts)
+              ..where((t) => t.id.equals(fact.id)))
+            .write(
+          EntityFactsCompanion(
+            entityId: Value(entityId),
+            characterId: Value(characterId),
+          ),
+        );
+        targetTexts.add(fact.factText);
+        moved += 1;
+      }
+      await (_db.delete(_db.entityFacts)
+            ..where((t) => t.entityId.equals(caseId)))
+          .go();
+
+      await (_db.delete(_db.entities)..where((t) => t.id.equals(caseId))).go();
+      final now = DateTime.now();
+      await (_db.update(_db.entities)..where((t) => t.id.equals(entityId)))
+          .write(
+        EntitiesCompanion(updatedAt: Value(now), lastSeenAt: Value(now)),
+      );
+      // 知道了名字：焦点改指具名对象（旧病例不再是「当前对象」）。
+      final caseSessionId = caseEntity.sessionId;
+      if (caseSessionId != null && caseSessionId.trim().isNotEmpty) {
+        await rememberFocus(characterId, caseSessionId, <String>[entityId]);
+      }
+    });
+    return moved;
+  }
+
   Future<void> linkTurn({
     required String characterId,
     required String entityId,
     required String messageId,
     required DateTime at,
     String snippet = '',
-  }) async {
-    await _db.into(_db.entityTurns).insert(
+  }) async {    await _db.into(_db.entityTurns).insert(
           EntityTurnRow(
             characterId: characterId,
             entityId: entityId,
@@ -356,7 +563,11 @@ class BrainEntityStore {
     return result;
   }
 
-  /// 本轮「在说谁」的完整解析：点名优先 → 焦点兜底 → 相关对象（激活扩散）。
+  /// 本轮「在说谁」的完整解析：点名优先 → 病例锚 → 焦点兜底 → 相关对象（激活扩散）。
+  ///
+  /// v2.3.3 顺序：本轮点了名就用点名的（本会话已有匿名病例则并入具名对象）；
+  /// 没点名先看「病例锚」（有症状+患者语境就建/继续病例），再看指代词接回当前病例；
+  /// 没有病例才退回历史焦点；没有锚、没有名字、没有指代 → 什么都不注入。
   Future<EntityResolution> resolveForTurn({
     required String characterId,
     required String sessionId,
@@ -366,8 +577,15 @@ class BrainEntityStore {
     int turnLimit = 3,
     Duration ttl = const Duration(minutes: 30),
     bool spread = true,
+    bool caseAnchorEnabled = true,
+    List<String> caseSymptomTerms = kCaseSymptomTerms,
   }) async {
-    var entities = await resolveMentions(characterId, text, limit: limit);
+    var entities = await resolveMentions(
+      characterId,
+      text,
+      limit: limit,
+      sessionId: sessionId,
+    );
     var viaFocus = false;
     if (entities.isNotEmpty) {
       await rememberFocus(
@@ -375,10 +593,53 @@ class BrainEntityStore {
         sessionId,
         entities.map((entity) => entity.id).toList(growable: false),
       );
-    } else if (_anaphorPattern.hasMatch(text)) {
-      // 只有出现指代词（他/她/这位…）才继承焦点；换对象又没点名时只返回空。
-      entities = await focusEntities(characterId, sessionId, ttl: ttl);
-      viaFocus = entities.isNotEmpty;
+      // v2.3.3：本会话已有匿名病例、本轮却点了名 → 把病例并进具名对象。
+      EntityRow? named;
+      for (final entity in entities) {
+        if (entity.kind != 'case') {
+          named = entity;
+          break;
+        }
+      }
+      if (named != null) {
+        final existingCase = await sessionCase(characterId, sessionId);
+        if (existingCase != null) {
+          await upgradeCaseToEntity(
+            characterId: characterId,
+            caseId: existingCase.id,
+            entityId: named.id,
+          );
+        }
+      }
+    } else {
+      final hasAnaphor = _anaphorPattern.hasMatch(text);
+      EntityRow? caseEntity;
+      if (caseAnchorEnabled) {
+        final anchor = extractCaseAnchor(
+          text,
+          symptomTerms: caseSymptomTerms,
+        );
+        if (anchor != null) {
+          caseEntity = await ensureSessionCase(
+            characterId: characterId,
+            sessionId: sessionId,
+            anchor: anchor.anchor,
+            switched: anchor.switched,
+          );
+        }
+      }
+      if (caseEntity == null && hasAnaphor) {
+        // 没锚点但用了「他/这个」：接回焦点里的**当前病例**。
+        caseEntity = await currentCase(characterId, sessionId, ttl: ttl);
+      }
+      if (caseEntity != null) {
+        entities = <EntityRow>[caseEntity];
+        viaFocus = true;
+      } else if (hasAnaphor) {
+        // 没有病例时才退回历史焦点（v2.3.1 的指代继承）。
+        entities = await focusEntities(characterId, sessionId, ttl: ttl);
+        viaFocus = entities.isNotEmpty;
+      }
     }
     final profiles = <EntityProfileView>[];
     for (final entity in entities.take(limit)) {
@@ -407,10 +668,15 @@ class BrainEntityStore {
   /// 两类都挂：
   /// 1. 本轮**新出现**的对象（「患者张三…」）；
   /// 2. 本轮**只提到名字**的既有对象（「张三复诊…」）——这才是"接着上次说"。
+  ///
+  /// v2.3.3：没有名字也行 —— 「症状锚 + 患者语境」在本会话建**匿名病例**；
+  /// 后来出现真名时把病例整体并入具名对象。
   Future<({int created, int links})> ingestMessages({
     required String characterId,
     required String sessionId,
     required List<IngestMessage> messages,
+    bool caseAnchorEnabled = true,
+    List<String> caseSymptomTerms = kCaseSymptomTerms,
   }) async {
     var created = 0;
     var links = 0;
@@ -418,6 +684,7 @@ class BrainEntityStore {
       final combined = '${message.userText}\n${message.assistantText}';
       if (combined.trim().isEmpty) continue;
       final handled = <String>{};
+      final named = <EntityRow>[];
 
       Future<void> handle(EntityRow entity) async {
         if (!handled.add(entity.id)) return;
@@ -442,10 +709,61 @@ class BrainEntityStore {
           name: candidate.name,
         );
         if (before == null) created += 1;
+        if (!named.any((item) => item.id == entity.id)) named.add(entity);
         await handle(entity);
       }
-      for (final entity in await resolveMentions(characterId, combined, limit: 5)) {
+      for (final entity in await resolveMentions(
+        characterId,
+        combined,
+        limit: 5,
+        sessionId: sessionId,
+      )) {
+        if (!named.any((item) => item.id == entity.id)) named.add(entity);
         await handle(entity);
+      }
+
+      // v2.3.3：没有名字也行 —— 患者语境 + 症状 → 本会话匿名病例。
+      if (!caseAnchorEnabled) continue;
+      final anchorInfo = extractCaseAnchor(
+        message.userText,
+        symptomTerms: caseSymptomTerms,
+      );
+      EntityRow? namedEntity;
+      for (final entity in named) {
+        if (entity.kind != 'case') {
+          namedEntity = entity;
+          break;
+        }
+      }
+      if (anchorInfo != null) {
+        final caseEntity = await ensureSessionCase(
+          characterId: characterId,
+          sessionId: sessionId,
+          anchor: anchorInfo.anchor,
+          switched: anchorInfo.switched,
+        );
+        if (caseEntity != null) {
+          if (namedEntity != null) {
+            // 同一轮/同会话里既说了症状又给了名字：病例并入具名对象。
+            await upgradeCaseToEntity(
+              characterId: characterId,
+              caseId: caseEntity.id,
+              entityId: namedEntity.id,
+            );
+          } else {
+            await handle(caseEntity);
+          }
+        }
+      } else if (namedEntity != null) {
+        // 之前是匿名病例，本轮才给出名字：并入具名对象（轮次/要点一起搬走）。
+        final existingCase = await sessionCase(characterId, sessionId);
+        if (existingCase != null) {
+          await upgradeCaseToEntity(
+            characterId: characterId,
+            caseId: existingCase.id,
+            entityId: namedEntity.id,
+          );
+        }
       }
     }
     return (created: created, links: links);
