@@ -221,19 +221,43 @@ class ChatTurn {
     required this.role,
     required this.content,
     this.reasoningContent,
+    this.attachments = const <Attachment>[],
   });
 
   const ChatTurn.system(this.content)
       : role = 'system',
-        reasoningContent = null;
-  const ChatTurn.user(this.content)
+        reasoningContent = null,
+        attachments = const <Attachment>[];
+  const ChatTurn.user(this.content, {this.attachments = const <Attachment>[]})
       : role = 'user',
         reasoningContent = null;
-  const ChatTurn.assistant(this.content, {this.reasoningContent})
-      : role = 'assistant';
+  const ChatTurn.assistant(
+    this.content, {
+    this.reasoningContent,
+    this.attachments = const <Attachment>[],
+  }) : role = 'assistant';
 
   final String role;
   final String content;
+
+  /// 这条消息自己携带的附件（v0.4.47）。
+  ///
+  /// 以前附件只挂在「本轮最后一条 user」上，历史轮里的图片在下一轮就从请求里
+  /// 消失了——模型自然「不记得上一条发过什么图」。现在每轮带着自己的附件，
+  /// provider 按消息把 `file_id` 重新发出去。
+  final List<Attachment> attachments;
+
+  ChatTurn copyWith({
+    String? content,
+    String? reasoningContent,
+    List<Attachment>? attachments,
+  }) =>
+      ChatTurn(
+        role: role,
+        content: content ?? this.content,
+        reasoningContent: reasoningContent ?? this.reasoningContent,
+        attachments: attachments ?? this.attachments,
+      );
 
   /// assistant 轮的思考原文（`reasoning_content`）。
   ///

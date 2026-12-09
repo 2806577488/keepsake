@@ -14,6 +14,7 @@
 library;
 
 import '../api/chat_backend.dart';
+import 'attachments.dart';
 
 /// 把历史整理成严格交替的消息序列。
 List<ChatTurn> normalizeHistoryAlternation(List<ChatTurn> turns) {
@@ -27,10 +28,13 @@ List<ChatTurn> normalizeHistoryAlternation(List<ChatTurn> turns) {
     final last = out.last;
     if (last.isUser == turn.isUser) {
       if (turn.isUser) {
-        // 连续两条 user：拼起来，别丢内容。
-        out[out.length - 1] = ChatTurn(
-          role: turn.role,
+        // 连续两条 user：拼正文、合并附件（合并时别把图片弄丢）。
+        out[out.length - 1] = last.copyWith(
           content: '${last.content}\n\n${turn.content}',
+          attachments: <Attachment>[
+            ...last.attachments,
+            ...turn.attachments,
+          ],
         );
       } else if (turn.content.length > last.content.length) {
         // 连续两条 assistant：保留较长的一条（通常是完整的那次）。

@@ -119,7 +119,9 @@ class OpenAiClient extends HttpChatBackend {
   /// 历史轮 + system + 附件 → Chat Completions `messages`。
   List<Map<String, Object?>> _buildMessages(ChatRequest request) {
     final messages = <Map<String, Object?>>[];
-    // 附件只挂在最后一条 user 消息上（多轮时不能挂到别人头上）。
+    // v0.4.47：附件跟着**各自那条 user 消息**走，而不是只挂最后一条。
+    // 只挂最后一条时，历史轮的图片下一轮就从请求里消失了（模型「不记得发过图」）。
+    final attachedFileIds = <String>{};
     int? lastUserIndex;
     final system = request.effectiveSystemPrompt;
     if (system.isNotEmpty) {
@@ -138,10 +140,25 @@ class OpenAiClient extends HttpChatBackend {
       if (request.search && turn.isAssistant && reasoning.isNotEmpty) {
         message['reasoning_content'] = reasoning;
       }
+      if (turn.isUser) {
+        final own = _fileBlocksOf(turn.attachments, attachedFileIds);
+        if (own.isNotEmpty) {
+          message['content'] = <Map<String, Object?>>[
+            if (content.trim().isNotEmpty)
+              <String, Object?>{'type': 'text', 'text': content},
+            ...own,
+          ];
+        }
+      }
       messages.add(message);
       if (turn.isUser) lastUserIndex = messages.length - 1;
     }
-    _attachFilesToLastUser(messages, request.attachments, lastUserIndex);
+    // 兜底：request.attachments 没随历史轮带来（非 DB 路径）时，仍挂到最后一条 user。
+    _appendFileBlocks(
+      messages,
+      _fileBlocksOf(request.attachments, attachedFileIds),
+      lastUserIndex,
+    );
     return messages;
   }
 
@@ -1057,7 +1074,7 @@ class OpenAiClient extends HttpChatBackend {
     return '';
   }
 
-  /// 附件：把 `file_id` 以 **content block** 挂到最后一条 user 消息上。
+  /// 附件 → `file` content block（按 `file_id` 去重，同一文件只挂一次）。
   ///
   /// 官方「Files API › Use an Uploaded File in a Chat Request」：
   /// ```json
@@ -1067,31 +1084,41 @@ class OpenAiClient extends HttpChatBackend {
   /// ]}
   /// ```
   /// 见 https://api-docs.deepseek.com/guides/files_api#use-an-uploaded-file-in-a-chat-request
-  /// 旧实现的顶层 `attachments[]` / `file_id` 不是 Chat Completions 的字段，
-  /// 已删除（文件根本不会进上下文）。
-  static void _attachFilesToLastUser(
-    List<Map<String, Object?>> messages,
-    List<Attachment> attachments,
-    int? lastUserIndex,
+  static List<Map<String, Object?>> _fileBlocksOf(
+    Iterable<Attachment> attachments,
+    Set<String> seen,
   ) {
-    final fileBlocks = <Map<String, Object?>>[];
+    final blocks = <Map<String, Object?>>[];
     for (final attachment in attachments) {
       final id = attachment.fileId?.trim() ?? '';
-      if (id.isEmpty) continue;
-      fileBlocks.add(<String, Object?>{'type': 'file', 'file_id': id});
+      if (id.isEmpty || !seen.add(id)) continue;
+      blocks.add(<String, Object?>{'type': 'file', 'file_id': id});
     }
-    if (fileBlocks.isEmpty) return;
+    return blocks;
+  }
 
+  /// 把 `file` block 追加到最后一条 user 消息上（已有内容保持在前）。
+  static void _appendFileBlocks(
+    List<Map<String, Object?>> messages,
+    List<Map<String, Object?>> blocks,
+    int? lastUserIndex,
+  ) {
+    if (blocks.isEmpty) return;
     final index = lastUserIndex;
     if (index == null || index >= messages.length) {
-      messages.add(<String, Object?>{'role': 'user', 'content': fileBlocks});
+      messages.add(<String, Object?>{'role': 'user', 'content': blocks});
       return;
     }
-    final text = (messages[index]['content'] ?? '').toString();
+    final existing = messages[index]['content'];
+    if (existing is List) {
+      messages[index]['content'] = <Object?>[...existing, ...blocks];
+      return;
+    }
+    final text = (existing ?? '').toString();
     messages[index]['content'] = <Map<String, Object?>>[
       if (text.trim().isNotEmpty)
         <String, Object?>{'type': 'text', 'text': text},
-      ...fileBlocks,
+      ...blocks,
     ];
   }
 }

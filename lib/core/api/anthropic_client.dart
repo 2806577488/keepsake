@@ -190,7 +190,10 @@ class AnthropicClient extends HttpChatBackend {
         if ((attachment.fileId ?? '').trim().isNotEmpty) attachment,
     ];
 
-    // 附件只挂到最后一条 user 消息上（挂到 assistant 会被 400）。
+    // v0.4.47：附件跟着各自那条 user 消息走；request.attachments 只作兜底。
+    final attachedIds = <String>{};
+
+    // 附件挂到 assistant 会被 400。
     var lastUserIndex = -1;
     for (var i = 0; i < request.messages.length; i++) {
       if (request.messages[i].isUser) lastUserIndex = i;
@@ -200,13 +203,26 @@ class AnthropicClient extends HttpChatBackend {
       final turn = request.messages[i];
       // system 轮统一进顶层 `system`（见 [_systemText]）。
       if (turn.isSystem) continue;
-      if (turn.content.trim().isEmpty) continue;
-      final attachHere = i == lastUserIndex && pendingAttachments.isNotEmpty;
+      final own = <Attachment>[];
+      for (final attachment in turn.attachments) {
+        final id = attachment.fileId?.trim() ?? '';
+        if (id.isEmpty || !attachedIds.add(id)) continue;
+        own.add(attachment);
+      }
+      if (i == lastUserIndex) {
+        for (final attachment in pendingAttachments) {
+          final id = attachment.fileId?.trim() ?? '';
+          if (id.isEmpty || !attachedIds.add(id)) continue;
+          own.add(attachment);
+        }
+      }
+      // 纯图片消息正文可以为空，只要带附件就得发。
+      if (turn.content.trim().isEmpty && own.isEmpty) continue;
       messages.add(<String, Object?>{
         'role': turn.isAssistant ? 'assistant' : 'user',
-        'content': attachHere
-            ? _userContentWithAttachments(turn.content, pendingAttachments)
-            : turn.content,
+        'content': own.isEmpty
+            ? turn.content
+            : _userContentWithAttachments(turn.content, own),
       });
     }
 
