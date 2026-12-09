@@ -6,13 +6,15 @@
 /// Riverpod provider**：
 ///
 /// - [CardBackfillProgress]：`running / done / total / failed`（不可变）；
-/// - [CardBackfillTask]：`Notifier<CardBackfillProgress>`，`run()` 逐条补建
-///   （每条之间 `await Future<void>.delayed(Duration.zero)` 让出事件循环，
-///   UI 才能刷新进度条）；
+/// - [CardBackfillTask]：`Notifier<CardBackfillProgress>`；
 /// - [cardBackfillProvider]：全局单例（非 autoDispose，离开列表页也会继续跑）。
 ///
-/// 建议 toast 仍然只由调用方在**开始 / 结束**各提示一次，循环里不弹
-/// （进度改由设置页「后台任务」看，避免列表上反复闪 SnackBar）。
+/// v0.4.56：补建改为**按话题聚类建卡**（`assignCharactersForSessions`，
+/// autoCluster），和导入路径同一套规则。
+///
+/// 之前这里逐个调 `ensureForSession(session.id)`，而它不传名字时会复用同一张
+/// 「未命名角色」默认记忆域——几千个会话最后只挂到**一张卡**上，记忆/情绪/人格
+/// 全混在一起，和「角色隔离」的承诺相反。
 library;
 
 import 'package:flutter_riverpod/flutter_riverpod.dart';
@@ -68,13 +70,26 @@ class CardBackfillProgress {
 
 /// 补建结果（调用方据此 toast 一次）。
 class CardBackfillResult {
-  const CardBackfillResult({required this.done, required this.failed});
+  const CardBackfillResult({
+    required this.cards,
+    required this.sessions,
+    required this.failed,
+  });
 
-  final int done;
+  /// 本次新建的角色卡数量（按话题聚类后，一个聚类一张）。
+  final int cards;
+
+  /// 被绑定到角色卡的会话数量。
+  final int sessions;
+
+  /// 失败会话数（整个聚类步骤抛错时等于会话总数）。
   final int failed;
 
-  /// 「已补建 N 张角色卡，失败 M 个」（失败为 0 时不带后半句）。
-  String get message => '已补建 $done 张角色卡${failed > 0 ? '，失败 $failed 个' : ''}';
+  /// 「已按话题补建 N 张角色卡（覆盖 M 个会话）」（失败为 0 时不带后半句）。
+  String get message {
+    final head = '已按话题补建 $cards 张角色卡（覆盖 $sessions 个会话）';
+    return failed > 0 ? '$head，失败 $failed 个' : head;
+  }
 }
 
 /// 后台补建任务（全局单例）。
@@ -90,44 +105,76 @@ class CardBackfillTask extends Notifier<CardBackfillProgress> {
 
   bool get running => state.running;
 
-  /// 逐条补建 [sessions] 里缺角色卡的会话。
+  /// 补建 [sessions] 里缺角色卡的会话。
   ///
-  /// 已有角色卡的会话会被 [CharacterService.ensureForSession] 跳过（幂等），
-  /// 所以重跑安全。任务已在跑时直接返回当前计数（不并发起第二个循环）。
+  /// 走 [CharacterService.assignCharactersForSessions]（autoCluster）：先按标题 +
+  /// 前几条消息做话题聚类，一个聚类建一张卡。已经绑过卡的会话会被跳过，重跑安全。
+  /// 任务已在跑时直接返回当前状态（不并发起第二个聚类）。
   Future<CardBackfillResult> run(List<Session> sessions) async {
     if (state.running) {
-      return CardBackfillResult(done: state.done, failed: state.failed);
+      return CardBackfillResult(
+        cards: 0,
+        sessions: state.done,
+        failed: state.failed,
+      );
     }
     if (sessions.isEmpty) {
-      return const CardBackfillResult(done: 0, failed: 0);
+      return const CardBackfillResult(cards: 0, sessions: 0, failed: 0);
     }
 
-    state = CardBackfillProgress(running: true, total: sessions.length);
+    final List<String> ids = <String>[for (final Session s in sessions) s.id];
+    state = CardBackfillProgress(running: true, total: ids.length);
     final AppDatabase db = ref.read(databaseProvider);
     final CharacterService service = CharacterService(db);
-    int done = 0;
-    int failed = 0;
 
-    for (final Session session in sessions) {
-      try {
-        final card = await service.ensureForSession(session.id);
-        await db.setSessionCharacter(session.id, card.id);
-        done++;
-      } catch (_) {
-        failed++;
-      }
+    try {
+      int lastTick = 0;
+      final int created = await service.assignCharactersForSessions(
+        ids,
+        onClusterProgress: (int done, int total) {
+          if (_disposed || total <= 0) return;
+          // 每 32 行进一次状态，避免聚类窗口内把 UI 刷爆。
+          if (done - lastTick < 32 && done != total) return;
+          lastTick = done;
+          state = CardBackfillProgress(
+            running: true,
+            done: done,
+            total: total,
+          );
+        },
+      );
       if (_disposed) {
-        return CardBackfillResult(done: done, failed: failed);
+        return CardBackfillResult(
+          cards: created,
+          sessions: ids.length,
+          failed: 0,
+        );
       }
-      state = state.copyWith(done: done, failed: failed);
-      // 让出事件循环：设置页的进度条 / 列表刷新才有机会重建。
-      await Future<void>.delayed(Duration.zero);
+      state = CardBackfillProgress(
+        running: false,
+        done: ids.length,
+        total: ids.length,
+      );
+      return CardBackfillResult(
+        cards: created,
+        sessions: ids.length,
+        failed: 0,
+      );
+    } catch (_) {
+      if (!_disposed) {
+        state = CardBackfillProgress(
+          running: false,
+          done: 0,
+          total: ids.length,
+          failed: ids.length,
+        );
+      }
+      return CardBackfillResult(
+        cards: 0,
+        sessions: 0,
+        failed: ids.length,
+      );
     }
-
-    if (!_disposed) {
-      state = state.copyWith(running: false, done: done, failed: failed);
-    }
-    return CardBackfillResult(done: done, failed: failed);
   }
 }
 

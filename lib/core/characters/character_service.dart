@@ -405,6 +405,7 @@ class CharacterService {
     CharacterImportMode mode = CharacterImportMode.autoCluster,
     String? singleCardName,
     double threshold = kClusterThreshold,
+    void Function(int done, int total)? onClusterProgress,
   }) async {
     final unbound = <String>[];
     for (final id in sessionIds) {
@@ -452,7 +453,11 @@ class CharacterService {
 
     switch (mode) {
       case CharacterImportMode.autoCluster:
-        final clusters = clusterSessions(previews, threshold: threshold);
+        final clusters = clusterSessions(
+          previews,
+          threshold: threshold,
+          onProgress: onClusterProgress,
+        );
         // 大簇先建卡，名字更可能是「主题名」。
         for (final cluster in clusters) {
           final cardId = await createCard(
