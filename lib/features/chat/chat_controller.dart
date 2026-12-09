@@ -49,6 +49,8 @@ import '../../core/import/import_task.dart';
 import '../../core/providers.dart';
 import '../../core/search/search_config.dart';
 import '../../core/story/story_brain_port.dart';
+import '../../core/story/story_extraction_service.dart';
+import '../../core/story/story_extractor.dart';
 import '../../core/story/story_narrative.dart';
 import '../../core/story/story_session_meta.dart';
 import '../../core/story/story_store.dart';
@@ -2080,8 +2082,87 @@ class ChatController extends Notifier<ChatUiState> {
         assistantMessageId: assistantId,
         hadError: hadError,
       );
+      if (!hadError) {
+        await _storyMaybeExtract(
+          storyStore,
+          BrainStore.messageText(assistantRow.content),
+        );
+      }
     } catch (_) {
       // 文游记录失败不影响聊天。
+    }
+  }
+
+  /// 文游：每 N 轮叙事落库后抽一次「信念/词汇候选」→ 待批准列表。
+  ///
+  /// - 节流：`Settings.storyExtractEveryNRounds`（0 = 关闭），未到点不调模型；
+  /// - 失败静默：抽取异常/超时不影响聊天，只在文游事件里留痕；
+  /// - 不写 brain：模型调用只产出候选，候选批准前不参与注入。
+  Future<void> _storyMaybeExtract(
+    StoryStore storyStore,
+    String assistantText,
+  ) async {
+    try {
+      final settings = ref.read(settingsProvider);
+      final every = settings.storyExtractEveryNRounds;
+      if (every <= 0) return;
+      if (assistantText.trim().isEmpty) return;
+
+      final meta = StorySessionMeta(store: storyStore);
+      final mark = await meta.markOf(_sessionId);
+      if (mark == null) return;
+
+      final snapshot = await storyStore.load();
+      final binding = snapshot.castOf(mark.storyId);
+      final castName = (binding?.roleName.trim().isNotEmpty ?? false)
+          ? binding!.roleName.trim()
+          : mark.castId;
+      final knownTerms = <String>[
+        for (final entry in snapshot.approvedVocabularyOf(mark.castId))
+          entry.term,
+      ];
+      final existingBeliefs = <String>[
+        for (final belief in snapshot.activeBeliefs(mark.castId))
+          belief.statement,
+      ];
+      if (binding == null) return;
+
+      final outcome = await maybeExtractStoryVoice(
+        store: storyStore,
+        sessionId: _sessionId,
+        storyId: mark.storyId,
+        assistantText: assistantText,
+        castName: castName,
+        everyNRounds: every,
+        extract: () async {
+          final provider = _resolveProvider();
+          if (provider == null) return StoryExtraction.empty;
+          final backend = _createBackend(provider);
+          try {
+            return await extractStoryVoice(
+              assistantText: assistantText,
+              castName: castName,
+              knownTerms: knownTerms,
+              existingBeliefs: existingBeliefs,
+              generate: (prompt) => completeOnceText(
+                backend: backend,
+                system: '你是文游的角色声音整理助手：只整理这个角色自己的说法（她以为的、她的词），'
+                    '不要整理客观事实、不要整理用户信息。',
+                user: prompt,
+                maxTokens: 700,
+              ),
+            );
+          } finally {
+            backend.dispose();
+          }
+        },
+      );
+      // 只在真的跑了抽取时留痕（未到节流点不写）。
+      if (outcome.attempted && settings.brainDebug) {
+        debugPrint('story-extraction $outcome');
+      }
+    } catch (_) {
+      // 抽取失败静默：不影响聊天。
     }
   }
 
