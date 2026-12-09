@@ -267,9 +267,13 @@ class Characters extends Table {
 // - `persona_traits`     两侧表达倾向（key 是 string，不是 SQL 的 `key`）。
 // ---------------------------------------------------------------------------
 
-/// `memory_facts` — 结构化事实（按角色隔离）。
+/// `memory_facts` — 结构化事实（按角色隔离 + v2.3.2 作用域）。
 @DataClassName('MemoryFactRow')
 @TableIndex(name: 'memory_facts_scope', columns: {#characterId, #side})
+@TableIndex(
+  name: 'memory_facts_scope_kind',
+  columns: {#side, #scopeKind, #scopeId},
+)
 class MemoryFacts extends Table {
   TextColumn get id => text()();
 
@@ -278,6 +282,20 @@ class MemoryFacts extends Table {
 
   /// `user`（关于用户）/ `self`（关于助手自己）。
   TextColumn get side => text()();
+
+  /// v2.3.2 事实作用域：`global` / `session` / `entity` / `character`。
+  ///
+  /// - `global`：长期画像（名字/偏好/约定…），任何会话都可见；
+  /// - `session`：这场对话里发生的事（event/other），只有来源会话可见；
+  /// - `entity`：挂在某个对象上的事实（预留，当前只有 `entity_facts` 在写）；
+  /// - `character`：多角色隔离（App 另有一层 `character_id` 列）。
+  TextColumn get scopeKind => text().withDefault(const Constant('global'))();
+
+  /// 作用域 id：会话 id / 实体 id / characterId；`global` 为空串。
+  TextColumn get scopeId => text().withDefault(const Constant(''))();
+
+  /// 写入时的来源会话（只做溯源，**不参与可见性判断**）。
+  TextColumn get sourceSession => text().nullable()();
 
   /// 事实文本（`≤60 字`，已归一化掉引号/多余空白）。
   ///
@@ -587,7 +605,7 @@ class AppDatabase extends _$AppDatabase {
   factory AppDatabase.memory() => AppDatabase(NativeDatabase.memory());
 
   @override
-  int get schemaVersion => 7;
+  int get schemaVersion => 8;
 
   @override
   MigrationStrategy get migration => MigrationStrategy(
@@ -654,6 +672,14 @@ class AppDatabase extends _$AppDatabase {
             // v6 → v7（v0.4.54，对齐 dsh-brain v2.3.3）：实体表加 `session_id` ——
             // 匿名病例属于哪个会话（命名实体为 NULL）。旧数据全是命名实体，行为不变。
             await _tryAddColumn(m, entities, entities.sessionId);
+          }
+          if (from < 8) {
+            // v7 → v8（v0.4.55，对齐 dsh-brain v2.3.2）：事实加作用域三列。
+            // 旧事实没有来源可回溯，统一落到 `global`（跨会话仍可见，行为不比之前差；
+            // 新写入的 event/other 才会真正按会话隔离）。加列即带默认值，不需要重建表。
+            await _tryAddColumn(m, memoryFacts, memoryFacts.scopeKind);
+            await _tryAddColumn(m, memoryFacts, memoryFacts.scopeId);
+            await _tryAddColumn(m, memoryFacts, memoryFacts.sourceSession);
           }
           // 兜底：缺表/缺索引补齐。注意不能直接 `m.createAll()`：
           // 老库的索引已经存在，createAll 会再次 CREATE INDEX 报

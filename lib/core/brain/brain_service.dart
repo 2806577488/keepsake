@@ -70,6 +70,7 @@ class BrainService {
     List<String> recentUserTexts = const <String>[],
     Set<String> recentMessageIds = const <String>{},
     int baseSystemChars = 0,
+    List<String> entityIds = const <String>[],
   }) async {
     if (!config.anyEnabled || characterId.trim().isEmpty) {
       return const BrainInjection();
@@ -158,20 +159,31 @@ class BrainService {
           scores[candidate.messageId] = score;
         }
 
-        // 事实。
+        // 事实（v2.3.2：按作用域过滤，fail-closed；拿不到会话就只给 global）。
         if (recallLines.length < config.recallTurnLimit) {
-          final facts = await _store.allFacts(characterId: characterId);
-          for (final fact in facts) {
+          for (final side in <String>['user', 'self']) {
             if (recallLines.length >= config.recallTurnLimit) break;
-            final relevance = bigramRelevance(currentInput, fact.text);
-            if (relevance <= 0.02) continue;
-            final line =
-                '- ${fact.side == 'self' ? '你自己' : '用户'}：${fact.text}';
-            recallLines.add(line);
-            items.add(RecallItem(kind: 'fact', id: fact.id, line: line));
-            terms[fact.id] = _termsOf(fact.text);
-            components[fact.id] = recallComponents(relevance: relevance);
-            scores[fact.id] = relevance * wRel;
+            final facts = await _store.factsForPrompt(
+              side,
+              characterId: characterId,
+              query: currentInput,
+              limit: config.recallFactLimit,
+              sessionId: sessionId,
+              entityIds: entityIds,
+              filterEnabled: config.factScopeFilter,
+            );
+            for (final fact in facts) {
+              if (recallLines.length >= config.recallTurnLimit) break;
+              final line =
+                  '- ${fact.side == 'self' ? '你自己' : '用户'}：${fact.text}';
+              recallLines.add(line);
+              items.add(RecallItem(kind: 'fact', id: fact.id, line: line));
+              terms[fact.id] = _termsOf(fact.text);
+              components[fact.id] = recallComponents(
+                relevance: bigramRelevance(currentInput, fact.text),
+              );
+              scores[fact.id] = fact.weight;
+            }
           }
         }
 
@@ -294,7 +306,10 @@ class BrainService {
           assistantText: assistantText,
         );
         mood = update.state;
-        await _store.saveMood(characterId, update.state, reason: update.reason);
+        // v0.4.55：数值没变（无信号 / 深夜已衰减过）就不写轨迹行，避免每轮加噪点。
+        if (update.changed) {
+          await _store.saveMood(characterId, update.state, reason: update.reason);
+        }
       } catch (_) {}
     }
 
@@ -315,14 +330,25 @@ class BrainService {
 
     if (config.memoryEnabled) {
       // 事实：用户侧 + 助手侧（规则抽取）。
+      // v2.3.2：长期画像 → global，event/other → 本会话（scope_id = sessionId）。
       try {
         final userFacts = extractUserFacts(userText);
         if (userFacts.isNotEmpty) {
-          await _store.mergeFacts('user', userFacts, characterId: characterId);
+          await _store.mergeFacts(
+            'user',
+            userFacts,
+            characterId: characterId,
+            sessionId: sessionId,
+          );
         }
         final selfFacts = extractSelfFacts(assistantText);
         if (selfFacts.isNotEmpty) {
-          await _store.mergeFacts('self', selfFacts, characterId: characterId);
+          await _store.mergeFacts(
+            'self',
+            selfFacts,
+            characterId: characterId,
+            sessionId: sessionId,
+          );
         }
       } catch (_) {}
 
@@ -410,12 +436,19 @@ class BrainService {
   /// 导入后把整批历史「消化」进记忆层（事实 / 情节 / 人格 / 情绪）。
   ///
   /// - 幂等：已有情节的会话跳过；事实按相似度合并去重；
+  /// - **开关门控**（v0.4.55，对齐审计 §5）：`memoryEnabled / moodEnabled /
+  ///   personaEnabled` 关闭时，对应表一条都不写；
+  /// - 事实按 v2.3.2 归因：长期画像 → global，event/other → 该会话作用域；
   /// - 每 40 个会话让出一次事件循环，避免长时间占住 UI isolate；
   /// - 返回处理过的会话数；单会话失败静默跳过。
   Future<int> consolidateImportedSessions({
     int maxSessions = 4000,
     int maxMessagesPerSession = 40,
+    bool memoryEnabled = true,
+    bool moodEnabled = true,
+    bool personaEnabled = true,
   }) async {
+    if (!memoryEnabled && !moodEnabled && !personaEnabled) return 0;
     final watched = <String>{
       for (final row in await _db.select(_db.memoryEpisodes).get())
         if (row.sessionId.trim().isNotEmpty) row.sessionId,
@@ -446,46 +479,73 @@ class BrainService {
           }
         }
         if (userTexts.isEmpty) continue;
-        final facts = <FactCandidate>[];
-        for (final text in userTexts.take(12)) {
-          facts.addAll(extractUserFacts(text));
-        }
-        if (facts.isNotEmpty) {
-          await _store.mergeFacts('user', facts, characterId: characterId);
-        }
-        final selfFacts = <FactCandidate>[];
-        for (final text in assistantTexts.take(4)) {
-          selfFacts.addAll(extractSelfFacts(text));
-        }
-        if (selfFacts.isNotEmpty) {
-          await _store.mergeFacts('self', selfFacts, characterId: characterId);
-        }
-        final summary = summarizeEpisode(
-          userText: userTexts.first,
-          assistantText: assistantTexts.isEmpty ? '' : assistantTexts.first,
-        );
-        if (summary.trim().length >= 10) {
-          await _store.addEpisode(
-            characterId: characterId,
-            sessionId: session.id,
-            turnIds: <String>[for (final row in rows.take(4)) row.id],
-            summary: summary,
-            salience: 0.5,
+        if (memoryEnabled) {
+          final facts = <FactCandidate>[];
+          for (final text in userTexts.take(12)) {
+            facts.addAll(extractUserFacts(text));
+          }
+          if (facts.isNotEmpty) {
+            await _store.mergeFacts(
+              'user',
+              facts,
+              characterId: characterId,
+              // 导入的每一批来自同一会话：event/other 归该会话作用域。
+              sessionId: session.id,
+            );
+          }
+          final selfFacts = <FactCandidate>[];
+          for (final text in assistantTexts.take(4)) {
+            selfFacts.addAll(extractSelfFacts(text));
+          }
+          if (selfFacts.isNotEmpty) {
+            await _store.mergeFacts(
+              'self',
+              selfFacts,
+              characterId: characterId,
+              sessionId: session.id,
+            );
+          }
+          final summary = summarizeEpisode(
+            userText: userTexts.first,
+            assistantText: assistantTexts.isEmpty ? '' : assistantTexts.first,
           );
+          if (summary.trim().length >= 10) {
+            await _store.addEpisode(
+              characterId: characterId,
+              sessionId: session.id,
+              turnIds: <String>[for (final row in rows.take(4)) row.id],
+              summary: summary,
+              salience: 0.5,
+            );
+          }
         }
-        final traits = await _store.personaTraits(characterId);
-        final update = collectTraits(
-          traits,
-          userText: userTexts.take(6).join('\n'),
-          assistantText: assistantTexts.take(3).join('\n'),
-        );
-        if (update.changed) {
-          await _store.savePersonaTraits(characterId, update.traits);
+        if (personaEnabled) {
+          // 记忆开着时由 watched(情节) 保证每会话只整理一次；
+          // 记忆关着时没有幂等标记，只在"还没有人格行"时种一次，避免每次启动都漂移。
+          final canCollect = memoryEnabled ||
+              !(await _store.hasPersonaTraits(characterId));
+          if (canCollect) {
+            final traits = await _store.personaTraits(characterId);
+            final update = collectTraits(
+              traits,
+              userText: userTexts.take(6).join('\n'),
+              assistantText: assistantTexts.take(3).join('\n'),
+            );
+            if (update.changed) {
+              await _store.savePersonaTraits(characterId, update.traits);
+            }
+          }
         }
-        if (await _store.mood(characterId) == null) {
-          await _store.saveMood(characterId, MoodState.initial(), reason: 'import');
+        if (moodEnabled) {
+          if (await _store.mood(characterId) == null) {
+            await _store.saveMood(
+              characterId,
+              MoodState.initial(),
+              reason: 'import',
+            );
+          }
         }
-        watched.add(session.id);
+        if (memoryEnabled) watched.add(session.id);
         done++;
         if (done % 40 == 0) {
           await Future<void>.delayed(Duration.zero);

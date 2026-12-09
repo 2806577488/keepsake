@@ -113,6 +113,7 @@ class Settings {
     this.personaEnabled = true,
     this.caseAnchorEnabled = true,
     this.caseSymptomTerms = '',
+    this.factScopeFilter = true,
   });
 
   const Settings.defaults() : this();
@@ -186,6 +187,11 @@ class Settings {
   /// `brain_entities.dart` 的 `parseCaseSymptomTerms`。
   final String caseSymptomTerms;
 
+  /// v2.3.2 事实作用域过滤（默认开，fail-closed）。
+  ///
+  /// 关掉 = 退回"全池"（排障/滚动升级用，跨会话事实会重新串味，不建议长期关）。
+  final bool factScopeFilter;
+
   /// 大脑是否至少有开关打开。
   bool get brainAnyEnabled => memoryEnabled || moodEnabled || personaEnabled;
 
@@ -221,6 +227,7 @@ class Settings {
     bool? personaEnabled,
     bool? caseAnchorEnabled,
     String? caseSymptomTerms,
+    bool? factScopeFilter,
   }) {
     return Settings(
       systemPrompt: systemPrompt ?? this.systemPrompt,
@@ -244,6 +251,7 @@ class Settings {
       personaEnabled: personaEnabled ?? this.personaEnabled,
       caseAnchorEnabled: caseAnchorEnabled ?? this.caseAnchorEnabled,
       caseSymptomTerms: caseSymptomTerms ?? this.caseSymptomTerms,
+      factScopeFilter: factScopeFilter ?? this.factScopeFilter,
     );
   }
 
@@ -269,6 +277,7 @@ class Settings {
     'persona_enabled': personaEnabled,
     'case_anchor_enabled': caseAnchorEnabled,
     'case_symptom_terms': caseSymptomTerms,
+    'fact_scope_filter': factScopeFilter,
   };
 
   /// 容错解析：缺字段用默认值；snake/camel 都接受。
@@ -309,6 +318,8 @@ class Settings {
           _bool(json, 'case_anchor_enabled', 'caseAnchorEnabled') ?? true,
       caseSymptomTerms:
           _str(json, 'case_symptom_terms', 'caseSymptomTerms') ?? '',
+      factScopeFilter:
+          _bool(json, 'fact_scope_filter', 'factScopeFilter') ?? true,
     );
   }
 
@@ -338,10 +349,11 @@ class Settings {
       other.moodEnabled == moodEnabled &&
       other.personaEnabled == personaEnabled &&
       other.caseAnchorEnabled == caseAnchorEnabled &&
-      other.caseSymptomTerms == caseSymptomTerms;
+      other.caseSymptomTerms == caseSymptomTerms &&
+      other.factScopeFilter == factScopeFilter;
 
   @override
-  int get hashCode => Object.hash(
+  int get hashCode => Object.hashAll(<Object?>[
     systemPrompt,
     specialtyRules,
     entityExtractEveryRounds,
@@ -362,7 +374,8 @@ class Settings {
     personaEnabled,
     caseAnchorEnabled,
     caseSymptomTerms,
-  );
+    factScopeFilter,
+  ]);
 
   @override
   String toString() =>
@@ -453,6 +466,7 @@ class SettingsStore extends ChangeNotifier {
     bool? personaEnabled,
     bool? caseAnchorEnabled,
     String? caseSymptomTerms,
+    bool? factScopeFilter,
   }) => update(
     _value.copyWith(
       systemPrompt: systemPrompt,
@@ -475,6 +489,7 @@ class SettingsStore extends ChangeNotifier {
       personaEnabled: personaEnabled,
       caseAnchorEnabled: caseAnchorEnabled,
       caseSymptomTerms: caseSymptomTerms,
+      factScopeFilter: factScopeFilter,
     ),
   );
 
@@ -586,6 +601,10 @@ class SettingsController extends Notifier<Settings> {
   /// v2.3.3 病例症状词表（换行/逗号分隔；空串 = 用内置默认词表）。
   Future<void> setCaseSymptomTerms(String value) =>
       store.patch(caseSymptomTerms: value.trim());
+
+  /// v2.3.2 事实作用域过滤开关（默认开；关掉退回"全池"）。
+  Future<void> setFactScopeFilter(bool enabled) =>
+      store.patch(factScopeFilter: enabled);
 
   Future<void> reset() => store.reset();
 }

@@ -51,6 +51,81 @@ const int kRecallFactLimit = 4;
 /// 每次召回最多注入几条 episode。
 const int kRecallEpisodeLimit = 2;
 
+// ---------------------------------------------------------------------------
+// v2.3.2 事实作用域（对齐 dsh-brain）
+// ---------------------------------------------------------------------------
+
+/// 作用域种类：`global` / `session` / `entity` / `character`。
+const List<String> kFactScopeKinds = <String>[
+  'global',
+  'session',
+  'entity',
+  'character',
+];
+
+/// **长期画像类**事实（跨会话成立）：这些一律写 `global`。
+///
+/// 其余类型（`event` / `other`）默认只属于**当场会话**：它们是"这场对话里发生的事"，
+/// 没有理由在别的会话里被当成已知前提注入（医疗场景尤其要 fail-closed）。
+const List<String> kGlobalFactKinds = <String>[
+  'profile',
+  'preference',
+  'style',
+  'promise',
+  'project',
+  'relation',
+  'habit',
+  'memory',
+];
+
+/// 归一化作用域：非法 kind 一律当 `global`（宁可全局可见，也不静默丢事实）。
+({String scopeKind, String scopeId}) normalizeFactScope(
+  String? scopeKind, [
+  String? scopeId,
+]) {
+  final kind = (scopeKind ?? '').trim();
+  final effective = kind.isEmpty ? 'global' : kind;
+  if (effective == 'global') {
+    return (scopeKind: 'global', scopeId: '');
+  }
+  return (scopeKind: effective, scopeId: (scopeId ?? '').trim());
+}
+
+/// 作用域键：同一侧只有 `scopeKind + scopeId` 相同的事实才参与相似度合并。
+String factScopeKey(String scopeKind, String scopeId) =>
+    '${scopeKind.isEmpty ? 'global' : scopeKind}|$scopeId';
+
+/// 一条事实在给定上下文里是否可见（读取侧 **fail-closed**）。
+///
+/// - `global`：任何会话都可见；
+/// - `session`：只有 `scope.sessionId` 相同才可见；
+/// - `character`：只有 `scope.characterId` 相同才可见（App 多角色）；
+/// - `entity`：只有该实体在**本轮焦点**里才可见；
+/// - 未知 kind、或缺当前会话/角色/焦点：**不可见**（宁缺毋滥，绝不跨对象硬塞）。
+bool factVisibleInScope(
+  ({String scopeKind, String scopeId}) fact, {
+  String? sessionId,
+  String? characterId,
+  List<String> entityIds = const <String>[],
+}) {
+  final kind = fact.scopeKind.isEmpty ? 'global' : fact.scopeKind;
+  if (kind == 'global') return true;
+  final id = fact.scopeId;
+  if (kind == 'session') {
+    final current = (sessionId ?? '').trim();
+    return current.isNotEmpty && id == current;
+  }
+  if (kind == 'character') {
+    final current = (characterId ?? '').trim();
+    return current.isNotEmpty && id == current;
+  }
+  if (kind == 'entity') {
+    return entityIds.contains(id);
+  }
+  return false;
+}
+
+
 /// 噪声 bigram：只表达「接着聊 / 泛泛而谈」，不足以证明相关。
 ///
 /// 这些二元组在 [bigramsOf] 里直接**过滤掉**（查询侧与文档侧同时过滤），
@@ -222,6 +297,7 @@ class BrainConfig {
     this.recallEpisodeLimit = kRecallEpisodeLimit,
     this.caseAnchorEnabled = true,
     this.caseSymptomTerms = kCaseSymptomTerms,
+    this.factScopeFilter = true,
   });
 
   /// 记忆与回忆（关掉后退化成普通聊天，也不做后台整理）。
@@ -255,6 +331,10 @@ class BrainConfig {
   /// 病例症状锚词表（默认 [kCaseSymptomTerms]，设置页可改）。
   final List<String> caseSymptomTerms;
 
+  /// v2.3.2 事实作用域过滤开关：默认 `true`（fail-closed）。
+  /// `false` = 退回"全池"行为（排障/滚动升级用，不推荐长期关）。
+  final bool factScopeFilter;
+
   bool get anyEnabled => memoryEnabled || moodEnabled || personaEnabled;
 
   BrainConfig copyWith({
@@ -270,6 +350,7 @@ class BrainConfig {
     int? recallEpisodeLimit,
     bool? caseAnchorEnabled,
     List<String>? caseSymptomTerms,
+    bool? factScopeFilter,
   }) =>
       BrainConfig(
         memoryEnabled: memoryEnabled ?? this.memoryEnabled,
@@ -285,6 +366,7 @@ class BrainConfig {
         recallEpisodeLimit: recallEpisodeLimit ?? this.recallEpisodeLimit,
         caseAnchorEnabled: caseAnchorEnabled ?? this.caseAnchorEnabled,
         caseSymptomTerms: caseSymptomTerms ?? this.caseSymptomTerms,
+        factScopeFilter: factScopeFilter ?? this.factScopeFilter,
       );
 
   @override
@@ -309,6 +391,9 @@ class MemoryFact {
     this.updatedAt,
     this.lastUsedAt,
     this.useCount = 0,
+    this.scopeKind = 'global',
+    this.scopeId = '',
+    this.sourceSession,
   });
 
   final String id;
@@ -326,8 +411,34 @@ class MemoryFact {
   final DateTime? lastUsedAt;
   final int useCount;
 
+  /// v2.3.2 事实作用域（`global` / `session` / `entity` / `character`）。
+  final String scopeKind;
+
+  /// 作用域 id（会话 id / 实体 id / characterId；`global` 为空串）。
+  final String scopeId;
+
+  /// 写入时的来源会话（只做溯源，不参与可见性）。
+  final String? sourceSession;
+
+  /// 作用域键（合并去重用）。
+  String get scopeKey => factScopeKey(scopeKind, scopeId);
+
+  /// 在给定上下文里是否可见（见 [factVisibleInScope]）。
+  bool visibleIn({
+    String? sessionId,
+    String? characterId,
+    List<String> entityIds = const <String>[],
+  }) =>
+      factVisibleInScope(
+        (scopeKind: scopeKind, scopeId: scopeId),
+        sessionId: sessionId,
+        characterId: characterId,
+        entityIds: entityIds,
+      );
+
   @override
-  String toString() => 'MemoryFact($side, $text, w=$weight)';
+  String toString() =>
+      'MemoryFact($side, $text, w=$weight, scope=$scopeKind:$scopeId)';
 }
 
 /// 抽取出来的候选事实（还没落库）。
@@ -336,11 +447,19 @@ class FactCandidate {
     required this.text,
     required this.kind,
     required this.weight,
+    this.scopeKind,
+    this.scopeId,
+    this.sourceSession,
   });
 
   final String text;
   final String kind;
   final double weight;
+
+  /// v2.3.2：逐条作用域（LLM 补充事实/手工写入用；不传则按 kind 归因）。
+  final String? scopeKind;
+  final String? scopeId;
+  final String? sourceSession;
 }
 
 /// 一条情节记忆（`memory_episodes` 一行）。
