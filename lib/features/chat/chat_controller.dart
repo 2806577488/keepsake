@@ -1302,6 +1302,14 @@ class ChatController extends Notifier<ChatUiState> {
           reasoningContent: row.role == ChatRole.assistant
               ? blk.thinkingTextOf(blocks)
               : null,
+          // v0.4.47：每轮带自己的附件。只在最后一条 user 挂附件的话，
+          // 上一轮的图片第二轮就从请求里消失了，模型会「不记得发过图」。
+          attachments: <attachments.Attachment>[
+            for (final view in _attachmentsByMessage[row.id] ??
+                const <ChatAttachmentView>[])
+              if (view.uploaded)
+                view.toAttachment(sessionId: _sessionId, messageId: row.id),
+          ],
         ),
       );
       historyIds.add(row.id);
@@ -1440,8 +1448,7 @@ class ChatController extends Notifier<ChatUiState> {
       final mutable = List<ChatTurn>.of(messages);
       for (var i = mutable.length - 1; i >= 0; i--) {
         if (!mutable[i].isUser) continue;
-        mutable[i] = ChatTurn(
-          role: mutable[i].role,
+        mutable[i] = mutable[i].copyWith(
           content: '${injectionText.trim()}\n\n${mutable[i].content}',
         );
         break;
