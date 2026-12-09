@@ -3645,6 +3645,38 @@ class $MemoryFactsTable extends MemoryFacts
     type: DriftSqlType.string,
     requiredDuringInsert: false,
   );
+  static const VerificationMeta _sourceKindMeta = const VerificationMeta(
+    'sourceKind',
+  );
+  @override
+  late final GeneratedColumn<String> sourceKind = GeneratedColumn<String>(
+    'source_kind',
+    aliasedName,
+    false,
+    type: DriftSqlType.string,
+    requiredDuringInsert: false,
+    defaultValue: const Constant('consolidated'),
+  );
+  static const VerificationMeta _nPlusMeta = const VerificationMeta('nPlus');
+  @override
+  late final GeneratedColumn<int> nPlus = GeneratedColumn<int>(
+    'n_plus',
+    aliasedName,
+    false,
+    type: DriftSqlType.int,
+    requiredDuringInsert: false,
+    defaultValue: const Constant(0),
+  );
+  static const VerificationMeta _nMinusMeta = const VerificationMeta('nMinus');
+  @override
+  late final GeneratedColumn<int> nMinus = GeneratedColumn<int>(
+    'n_minus',
+    aliasedName,
+    false,
+    type: DriftSqlType.int,
+    requiredDuringInsert: false,
+    defaultValue: const Constant(0),
+  );
   static const VerificationMeta _factTextMeta = const VerificationMeta(
     'factText',
   );
@@ -3722,6 +3754,9 @@ class $MemoryFactsTable extends MemoryFacts
     scopeKind,
     scopeId,
     sourceSession,
+    sourceKind,
+    nPlus,
+    nMinus,
     factText,
     weight,
     createdAt,
@@ -3782,6 +3817,24 @@ class $MemoryFactsTable extends MemoryFacts
           data['source_session']!,
           _sourceSessionMeta,
         ),
+      );
+    }
+    if (data.containsKey('source_kind')) {
+      context.handle(
+        _sourceKindMeta,
+        sourceKind.isAcceptableOrUnknown(data['source_kind']!, _sourceKindMeta),
+      );
+    }
+    if (data.containsKey('n_plus')) {
+      context.handle(
+        _nPlusMeta,
+        nPlus.isAcceptableOrUnknown(data['n_plus']!, _nPlusMeta),
+      );
+    }
+    if (data.containsKey('n_minus')) {
+      context.handle(
+        _nMinusMeta,
+        nMinus.isAcceptableOrUnknown(data['n_minus']!, _nMinusMeta),
       );
     }
     if (data.containsKey('fact_text')) {
@@ -3856,6 +3909,18 @@ class $MemoryFactsTable extends MemoryFacts
         DriftSqlType.string,
         data['${effectivePrefix}source_session'],
       ),
+      sourceKind: attachedDatabase.typeMapping.read(
+        DriftSqlType.string,
+        data['${effectivePrefix}source_kind'],
+      )!,
+      nPlus: attachedDatabase.typeMapping.read(
+        DriftSqlType.int,
+        data['${effectivePrefix}n_plus'],
+      )!,
+      nMinus: attachedDatabase.typeMapping.read(
+        DriftSqlType.int,
+        data['${effectivePrefix}n_minus'],
+      )!,
       factText: attachedDatabase.typeMapping.read(
         DriftSqlType.string,
         data['${effectivePrefix}fact_text'],
@@ -3912,6 +3977,17 @@ class MemoryFactRow extends DataClass implements Insertable<MemoryFactRow> {
   /// 写入时的来源会话（只做溯源，**不参与可见性判断**）。
   final String? sourceSession;
 
+  /// v2.3.4（心智回路 P0a）：来源种类 —— `user_said` / `inferred` / `tool_result` / `consolidated`。
+  ///
+  /// 规则抽取 = `user_said`；LLM 低频补充 = `inferred`（注入标「推测」）；旧数据 = `consolidated`。
+  final String sourceKind;
+
+  /// v2.3.4：用户确认次数（`conf = (n+1)/(n+m+2)` 的分子）。
+  final int nPlus;
+
+  /// v2.3.4：用户否定/纠正次数。
+  final int nMinus;
+
   /// 事实文本（`≤60 字`，已归一化掉引号/多余空白）。
   ///
   /// 列名必须是 `fact_text`：getter 叫 `text` 会和 drift 的 `Table.text()` 撞名，
@@ -3933,6 +4009,9 @@ class MemoryFactRow extends DataClass implements Insertable<MemoryFactRow> {
     required this.scopeKind,
     required this.scopeId,
     this.sourceSession,
+    required this.sourceKind,
+    required this.nPlus,
+    required this.nMinus,
     required this.factText,
     required this.weight,
     required this.createdAt,
@@ -3951,6 +4030,9 @@ class MemoryFactRow extends DataClass implements Insertable<MemoryFactRow> {
     if (!nullToAbsent || sourceSession != null) {
       map['source_session'] = Variable<String>(sourceSession);
     }
+    map['source_kind'] = Variable<String>(sourceKind);
+    map['n_plus'] = Variable<int>(nPlus);
+    map['n_minus'] = Variable<int>(nMinus);
     map['fact_text'] = Variable<String>(factText);
     map['weight'] = Variable<double>(weight);
     map['created_at'] = Variable<DateTime>(createdAt);
@@ -3972,6 +4054,9 @@ class MemoryFactRow extends DataClass implements Insertable<MemoryFactRow> {
       sourceSession: sourceSession == null && nullToAbsent
           ? const Value.absent()
           : Value(sourceSession),
+      sourceKind: Value(sourceKind),
+      nPlus: Value(nPlus),
+      nMinus: Value(nMinus),
       factText: Value(factText),
       weight: Value(weight),
       createdAt: Value(createdAt),
@@ -3995,6 +4080,9 @@ class MemoryFactRow extends DataClass implements Insertable<MemoryFactRow> {
       scopeKind: serializer.fromJson<String>(json['scopeKind']),
       scopeId: serializer.fromJson<String>(json['scopeId']),
       sourceSession: serializer.fromJson<String?>(json['sourceSession']),
+      sourceKind: serializer.fromJson<String>(json['sourceKind']),
+      nPlus: serializer.fromJson<int>(json['nPlus']),
+      nMinus: serializer.fromJson<int>(json['nMinus']),
       factText: serializer.fromJson<String>(json['factText']),
       weight: serializer.fromJson<double>(json['weight']),
       createdAt: serializer.fromJson<DateTime>(json['createdAt']),
@@ -4013,6 +4101,9 @@ class MemoryFactRow extends DataClass implements Insertable<MemoryFactRow> {
       'scopeKind': serializer.toJson<String>(scopeKind),
       'scopeId': serializer.toJson<String>(scopeId),
       'sourceSession': serializer.toJson<String?>(sourceSession),
+      'sourceKind': serializer.toJson<String>(sourceKind),
+      'nPlus': serializer.toJson<int>(nPlus),
+      'nMinus': serializer.toJson<int>(nMinus),
       'factText': serializer.toJson<String>(factText),
       'weight': serializer.toJson<double>(weight),
       'createdAt': serializer.toJson<DateTime>(createdAt),
@@ -4029,6 +4120,9 @@ class MemoryFactRow extends DataClass implements Insertable<MemoryFactRow> {
     String? scopeKind,
     String? scopeId,
     Value<String?> sourceSession = const Value.absent(),
+    String? sourceKind,
+    int? nPlus,
+    int? nMinus,
     String? factText,
     double? weight,
     DateTime? createdAt,
@@ -4044,6 +4138,9 @@ class MemoryFactRow extends DataClass implements Insertable<MemoryFactRow> {
     sourceSession: sourceSession.present
         ? sourceSession.value
         : this.sourceSession,
+    sourceKind: sourceKind ?? this.sourceKind,
+    nPlus: nPlus ?? this.nPlus,
+    nMinus: nMinus ?? this.nMinus,
     factText: factText ?? this.factText,
     weight: weight ?? this.weight,
     createdAt: createdAt ?? this.createdAt,
@@ -4063,6 +4160,11 @@ class MemoryFactRow extends DataClass implements Insertable<MemoryFactRow> {
       sourceSession: data.sourceSession.present
           ? data.sourceSession.value
           : this.sourceSession,
+      sourceKind: data.sourceKind.present
+          ? data.sourceKind.value
+          : this.sourceKind,
+      nPlus: data.nPlus.present ? data.nPlus.value : this.nPlus,
+      nMinus: data.nMinus.present ? data.nMinus.value : this.nMinus,
       factText: data.factText.present ? data.factText.value : this.factText,
       weight: data.weight.present ? data.weight.value : this.weight,
       createdAt: data.createdAt.present ? data.createdAt.value : this.createdAt,
@@ -4083,6 +4185,9 @@ class MemoryFactRow extends DataClass implements Insertable<MemoryFactRow> {
           ..write('scopeKind: $scopeKind, ')
           ..write('scopeId: $scopeId, ')
           ..write('sourceSession: $sourceSession, ')
+          ..write('sourceKind: $sourceKind, ')
+          ..write('nPlus: $nPlus, ')
+          ..write('nMinus: $nMinus, ')
           ..write('factText: $factText, ')
           ..write('weight: $weight, ')
           ..write('createdAt: $createdAt, ')
@@ -4101,6 +4206,9 @@ class MemoryFactRow extends DataClass implements Insertable<MemoryFactRow> {
     scopeKind,
     scopeId,
     sourceSession,
+    sourceKind,
+    nPlus,
+    nMinus,
     factText,
     weight,
     createdAt,
@@ -4118,6 +4226,9 @@ class MemoryFactRow extends DataClass implements Insertable<MemoryFactRow> {
           other.scopeKind == this.scopeKind &&
           other.scopeId == this.scopeId &&
           other.sourceSession == this.sourceSession &&
+          other.sourceKind == this.sourceKind &&
+          other.nPlus == this.nPlus &&
+          other.nMinus == this.nMinus &&
           other.factText == this.factText &&
           other.weight == this.weight &&
           other.createdAt == this.createdAt &&
@@ -4133,6 +4244,9 @@ class MemoryFactsCompanion extends UpdateCompanion<MemoryFactRow> {
   final Value<String> scopeKind;
   final Value<String> scopeId;
   final Value<String?> sourceSession;
+  final Value<String> sourceKind;
+  final Value<int> nPlus;
+  final Value<int> nMinus;
   final Value<String> factText;
   final Value<double> weight;
   final Value<DateTime> createdAt;
@@ -4147,6 +4261,9 @@ class MemoryFactsCompanion extends UpdateCompanion<MemoryFactRow> {
     this.scopeKind = const Value.absent(),
     this.scopeId = const Value.absent(),
     this.sourceSession = const Value.absent(),
+    this.sourceKind = const Value.absent(),
+    this.nPlus = const Value.absent(),
+    this.nMinus = const Value.absent(),
     this.factText = const Value.absent(),
     this.weight = const Value.absent(),
     this.createdAt = const Value.absent(),
@@ -4162,6 +4279,9 @@ class MemoryFactsCompanion extends UpdateCompanion<MemoryFactRow> {
     this.scopeKind = const Value.absent(),
     this.scopeId = const Value.absent(),
     this.sourceSession = const Value.absent(),
+    this.sourceKind = const Value.absent(),
+    this.nPlus = const Value.absent(),
+    this.nMinus = const Value.absent(),
     this.factText = const Value.absent(),
     this.weight = const Value.absent(),
     this.createdAt = const Value.absent(),
@@ -4178,6 +4298,9 @@ class MemoryFactsCompanion extends UpdateCompanion<MemoryFactRow> {
     Expression<String>? scopeKind,
     Expression<String>? scopeId,
     Expression<String>? sourceSession,
+    Expression<String>? sourceKind,
+    Expression<int>? nPlus,
+    Expression<int>? nMinus,
     Expression<String>? factText,
     Expression<double>? weight,
     Expression<DateTime>? createdAt,
@@ -4193,6 +4316,9 @@ class MemoryFactsCompanion extends UpdateCompanion<MemoryFactRow> {
       if (scopeKind != null) 'scope_kind': scopeKind,
       if (scopeId != null) 'scope_id': scopeId,
       if (sourceSession != null) 'source_session': sourceSession,
+      if (sourceKind != null) 'source_kind': sourceKind,
+      if (nPlus != null) 'n_plus': nPlus,
+      if (nMinus != null) 'n_minus': nMinus,
       if (factText != null) 'fact_text': factText,
       if (weight != null) 'weight': weight,
       if (createdAt != null) 'created_at': createdAt,
@@ -4210,6 +4336,9 @@ class MemoryFactsCompanion extends UpdateCompanion<MemoryFactRow> {
     Value<String>? scopeKind,
     Value<String>? scopeId,
     Value<String?>? sourceSession,
+    Value<String>? sourceKind,
+    Value<int>? nPlus,
+    Value<int>? nMinus,
     Value<String>? factText,
     Value<double>? weight,
     Value<DateTime>? createdAt,
@@ -4225,6 +4354,9 @@ class MemoryFactsCompanion extends UpdateCompanion<MemoryFactRow> {
       scopeKind: scopeKind ?? this.scopeKind,
       scopeId: scopeId ?? this.scopeId,
       sourceSession: sourceSession ?? this.sourceSession,
+      sourceKind: sourceKind ?? this.sourceKind,
+      nPlus: nPlus ?? this.nPlus,
+      nMinus: nMinus ?? this.nMinus,
       factText: factText ?? this.factText,
       weight: weight ?? this.weight,
       createdAt: createdAt ?? this.createdAt,
@@ -4255,6 +4387,15 @@ class MemoryFactsCompanion extends UpdateCompanion<MemoryFactRow> {
     }
     if (sourceSession.present) {
       map['source_session'] = Variable<String>(sourceSession.value);
+    }
+    if (sourceKind.present) {
+      map['source_kind'] = Variable<String>(sourceKind.value);
+    }
+    if (nPlus.present) {
+      map['n_plus'] = Variable<int>(nPlus.value);
+    }
+    if (nMinus.present) {
+      map['n_minus'] = Variable<int>(nMinus.value);
     }
     if (factText.present) {
       map['fact_text'] = Variable<String>(factText.value);
@@ -4289,6 +4430,9 @@ class MemoryFactsCompanion extends UpdateCompanion<MemoryFactRow> {
           ..write('scopeKind: $scopeKind, ')
           ..write('scopeId: $scopeId, ')
           ..write('sourceSession: $sourceSession, ')
+          ..write('sourceKind: $sourceKind, ')
+          ..write('nPlus: $nPlus, ')
+          ..write('nMinus: $nMinus, ')
           ..write('factText: $factText, ')
           ..write('weight: $weight, ')
           ..write('createdAt: $createdAt, ')
@@ -8787,6 +8931,511 @@ class BrainWmStateCompanion extends UpdateCompanion<BrainWmStateRow> {
   }
 }
 
+class $UserProfilesTable extends UserProfiles
+    with TableInfo<$UserProfilesTable, UserProfileRow> {
+  @override
+  final GeneratedDatabase attachedDatabase;
+  final String? _alias;
+  $UserProfilesTable(this.attachedDatabase, [this._alias]);
+  static const VerificationMeta _fieldMeta = const VerificationMeta('field');
+  @override
+  late final GeneratedColumn<String> field = GeneratedColumn<String>(
+    'field',
+    aliasedName,
+    false,
+    type: DriftSqlType.string,
+    requiredDuringInsert: true,
+  );
+  static const VerificationMeta _valueMeta = const VerificationMeta('value');
+  @override
+  late final GeneratedColumn<String> value = GeneratedColumn<String>(
+    'value',
+    aliasedName,
+    false,
+    type: DriftSqlType.string,
+    requiredDuringInsert: false,
+    defaultValue: const Constant(''),
+  );
+  static const VerificationMeta _shareableMeta = const VerificationMeta(
+    'shareable',
+  );
+  @override
+  late final GeneratedColumn<int> shareable = GeneratedColumn<int>(
+    'shareable',
+    aliasedName,
+    false,
+    type: DriftSqlType.int,
+    requiredDuringInsert: false,
+    defaultValue: const Constant(0),
+  );
+  static const VerificationMeta _safetyMeta = const VerificationMeta('safety');
+  @override
+  late final GeneratedColumn<int> safety = GeneratedColumn<int>(
+    'safety',
+    aliasedName,
+    false,
+    type: DriftSqlType.int,
+    requiredDuringInsert: false,
+    defaultValue: const Constant(0),
+  );
+  static const VerificationMeta _pinnedMeta = const VerificationMeta('pinned');
+  @override
+  late final GeneratedColumn<int> pinned = GeneratedColumn<int>(
+    'pinned',
+    aliasedName,
+    false,
+    type: DriftSqlType.int,
+    requiredDuringInsert: false,
+    defaultValue: const Constant(0),
+  );
+  static const VerificationMeta _confirmedMeta = const VerificationMeta(
+    'confirmed',
+  );
+  @override
+  late final GeneratedColumn<int> confirmed = GeneratedColumn<int>(
+    'confirmed',
+    aliasedName,
+    false,
+    type: DriftSqlType.int,
+    requiredDuringInsert: false,
+    defaultValue: const Constant(0),
+  );
+  static const VerificationMeta _sourceMeta = const VerificationMeta('source');
+  @override
+  late final GeneratedColumn<String> source = GeneratedColumn<String>(
+    'source',
+    aliasedName,
+    false,
+    type: DriftSqlType.string,
+    requiredDuringInsert: false,
+    defaultValue: const Constant('user_declared'),
+  );
+  static const VerificationMeta _updatedAtMeta = const VerificationMeta(
+    'updatedAt',
+  );
+  @override
+  late final GeneratedColumn<DateTime> updatedAt = GeneratedColumn<DateTime>(
+    'updated_at',
+    aliasedName,
+    false,
+    type: DriftSqlType.dateTime,
+    requiredDuringInsert: false,
+    clientDefault: DateTime.now,
+  );
+  @override
+  List<GeneratedColumn> get $columns => [
+    field,
+    value,
+    shareable,
+    safety,
+    pinned,
+    confirmed,
+    source,
+    updatedAt,
+  ];
+  @override
+  String get aliasedName => _alias ?? actualTableName;
+  @override
+  String get actualTableName => $name;
+  static const String $name = 'user_profiles';
+  @override
+  VerificationContext validateIntegrity(
+    Insertable<UserProfileRow> instance, {
+    bool isInserting = false,
+  }) {
+    final context = VerificationContext();
+    final data = instance.toColumns(true);
+    if (data.containsKey('field')) {
+      context.handle(
+        _fieldMeta,
+        field.isAcceptableOrUnknown(data['field']!, _fieldMeta),
+      );
+    } else if (isInserting) {
+      context.missing(_fieldMeta);
+    }
+    if (data.containsKey('value')) {
+      context.handle(
+        _valueMeta,
+        value.isAcceptableOrUnknown(data['value']!, _valueMeta),
+      );
+    }
+    if (data.containsKey('shareable')) {
+      context.handle(
+        _shareableMeta,
+        shareable.isAcceptableOrUnknown(data['shareable']!, _shareableMeta),
+      );
+    }
+    if (data.containsKey('safety')) {
+      context.handle(
+        _safetyMeta,
+        safety.isAcceptableOrUnknown(data['safety']!, _safetyMeta),
+      );
+    }
+    if (data.containsKey('pinned')) {
+      context.handle(
+        _pinnedMeta,
+        pinned.isAcceptableOrUnknown(data['pinned']!, _pinnedMeta),
+      );
+    }
+    if (data.containsKey('confirmed')) {
+      context.handle(
+        _confirmedMeta,
+        confirmed.isAcceptableOrUnknown(data['confirmed']!, _confirmedMeta),
+      );
+    }
+    if (data.containsKey('source')) {
+      context.handle(
+        _sourceMeta,
+        source.isAcceptableOrUnknown(data['source']!, _sourceMeta),
+      );
+    }
+    if (data.containsKey('updated_at')) {
+      context.handle(
+        _updatedAtMeta,
+        updatedAt.isAcceptableOrUnknown(data['updated_at']!, _updatedAtMeta),
+      );
+    }
+    return context;
+  }
+
+  @override
+  Set<GeneratedColumn> get $primaryKey => {field};
+  @override
+  UserProfileRow map(Map<String, dynamic> data, {String? tablePrefix}) {
+    final effectivePrefix = tablePrefix != null ? '$tablePrefix.' : '';
+    return UserProfileRow(
+      field: attachedDatabase.typeMapping.read(
+        DriftSqlType.string,
+        data['${effectivePrefix}field'],
+      )!,
+      value: attachedDatabase.typeMapping.read(
+        DriftSqlType.string,
+        data['${effectivePrefix}value'],
+      )!,
+      shareable: attachedDatabase.typeMapping.read(
+        DriftSqlType.int,
+        data['${effectivePrefix}shareable'],
+      )!,
+      safety: attachedDatabase.typeMapping.read(
+        DriftSqlType.int,
+        data['${effectivePrefix}safety'],
+      )!,
+      pinned: attachedDatabase.typeMapping.read(
+        DriftSqlType.int,
+        data['${effectivePrefix}pinned'],
+      )!,
+      confirmed: attachedDatabase.typeMapping.read(
+        DriftSqlType.int,
+        data['${effectivePrefix}confirmed'],
+      )!,
+      source: attachedDatabase.typeMapping.read(
+        DriftSqlType.string,
+        data['${effectivePrefix}source'],
+      )!,
+      updatedAt: attachedDatabase.typeMapping.read(
+        DriftSqlType.dateTime,
+        data['${effectivePrefix}updated_at'],
+      )!,
+    );
+  }
+
+  @override
+  $UserProfilesTable createAlias(String alias) {
+    return $UserProfilesTable(attachedDatabase, alias);
+  }
+}
+
+class UserProfileRow extends DataClass implements Insertable<UserProfileRow> {
+  /// 白名单字段（`name / language / timezone / allergy / contraindication /
+  /// medical_warning / emergency_contact`）。
+  final String field;
+  final String value;
+
+  /// 是否共享给**所有**角色（0/1）。
+  final int shareable;
+
+  /// 安全字段（过敏/禁忌/医疗警告/紧急联系人）：强制标 1，不提供关闭开关。
+  final int safety;
+
+  /// 固定注入（不参与配额/冷却）。
+  final int pinned;
+
+  /// 用户显式确认过（1）/ 迁移推断（0）。
+  final int confirmed;
+
+  /// `user_declared` / `inferred`。
+  final String source;
+  final DateTime updatedAt;
+  const UserProfileRow({
+    required this.field,
+    required this.value,
+    required this.shareable,
+    required this.safety,
+    required this.pinned,
+    required this.confirmed,
+    required this.source,
+    required this.updatedAt,
+  });
+  @override
+  Map<String, Expression> toColumns(bool nullToAbsent) {
+    final map = <String, Expression>{};
+    map['field'] = Variable<String>(field);
+    map['value'] = Variable<String>(value);
+    map['shareable'] = Variable<int>(shareable);
+    map['safety'] = Variable<int>(safety);
+    map['pinned'] = Variable<int>(pinned);
+    map['confirmed'] = Variable<int>(confirmed);
+    map['source'] = Variable<String>(source);
+    map['updated_at'] = Variable<DateTime>(updatedAt);
+    return map;
+  }
+
+  UserProfilesCompanion toCompanion(bool nullToAbsent) {
+    return UserProfilesCompanion(
+      field: Value(field),
+      value: Value(value),
+      shareable: Value(shareable),
+      safety: Value(safety),
+      pinned: Value(pinned),
+      confirmed: Value(confirmed),
+      source: Value(source),
+      updatedAt: Value(updatedAt),
+    );
+  }
+
+  factory UserProfileRow.fromJson(
+    Map<String, dynamic> json, {
+    ValueSerializer? serializer,
+  }) {
+    serializer ??= driftRuntimeOptions.defaultSerializer;
+    return UserProfileRow(
+      field: serializer.fromJson<String>(json['field']),
+      value: serializer.fromJson<String>(json['value']),
+      shareable: serializer.fromJson<int>(json['shareable']),
+      safety: serializer.fromJson<int>(json['safety']),
+      pinned: serializer.fromJson<int>(json['pinned']),
+      confirmed: serializer.fromJson<int>(json['confirmed']),
+      source: serializer.fromJson<String>(json['source']),
+      updatedAt: serializer.fromJson<DateTime>(json['updatedAt']),
+    );
+  }
+  @override
+  Map<String, dynamic> toJson({ValueSerializer? serializer}) {
+    serializer ??= driftRuntimeOptions.defaultSerializer;
+    return <String, dynamic>{
+      'field': serializer.toJson<String>(field),
+      'value': serializer.toJson<String>(value),
+      'shareable': serializer.toJson<int>(shareable),
+      'safety': serializer.toJson<int>(safety),
+      'pinned': serializer.toJson<int>(pinned),
+      'confirmed': serializer.toJson<int>(confirmed),
+      'source': serializer.toJson<String>(source),
+      'updatedAt': serializer.toJson<DateTime>(updatedAt),
+    };
+  }
+
+  UserProfileRow copyWith({
+    String? field,
+    String? value,
+    int? shareable,
+    int? safety,
+    int? pinned,
+    int? confirmed,
+    String? source,
+    DateTime? updatedAt,
+  }) => UserProfileRow(
+    field: field ?? this.field,
+    value: value ?? this.value,
+    shareable: shareable ?? this.shareable,
+    safety: safety ?? this.safety,
+    pinned: pinned ?? this.pinned,
+    confirmed: confirmed ?? this.confirmed,
+    source: source ?? this.source,
+    updatedAt: updatedAt ?? this.updatedAt,
+  );
+  UserProfileRow copyWithCompanion(UserProfilesCompanion data) {
+    return UserProfileRow(
+      field: data.field.present ? data.field.value : this.field,
+      value: data.value.present ? data.value.value : this.value,
+      shareable: data.shareable.present ? data.shareable.value : this.shareable,
+      safety: data.safety.present ? data.safety.value : this.safety,
+      pinned: data.pinned.present ? data.pinned.value : this.pinned,
+      confirmed: data.confirmed.present ? data.confirmed.value : this.confirmed,
+      source: data.source.present ? data.source.value : this.source,
+      updatedAt: data.updatedAt.present ? data.updatedAt.value : this.updatedAt,
+    );
+  }
+
+  @override
+  String toString() {
+    return (StringBuffer('UserProfileRow(')
+          ..write('field: $field, ')
+          ..write('value: $value, ')
+          ..write('shareable: $shareable, ')
+          ..write('safety: $safety, ')
+          ..write('pinned: $pinned, ')
+          ..write('confirmed: $confirmed, ')
+          ..write('source: $source, ')
+          ..write('updatedAt: $updatedAt')
+          ..write(')'))
+        .toString();
+  }
+
+  @override
+  int get hashCode => Object.hash(
+    field,
+    value,
+    shareable,
+    safety,
+    pinned,
+    confirmed,
+    source,
+    updatedAt,
+  );
+  @override
+  bool operator ==(Object other) =>
+      identical(this, other) ||
+      (other is UserProfileRow &&
+          other.field == this.field &&
+          other.value == this.value &&
+          other.shareable == this.shareable &&
+          other.safety == this.safety &&
+          other.pinned == this.pinned &&
+          other.confirmed == this.confirmed &&
+          other.source == this.source &&
+          other.updatedAt == this.updatedAt);
+}
+
+class UserProfilesCompanion extends UpdateCompanion<UserProfileRow> {
+  final Value<String> field;
+  final Value<String> value;
+  final Value<int> shareable;
+  final Value<int> safety;
+  final Value<int> pinned;
+  final Value<int> confirmed;
+  final Value<String> source;
+  final Value<DateTime> updatedAt;
+  final Value<int> rowid;
+  const UserProfilesCompanion({
+    this.field = const Value.absent(),
+    this.value = const Value.absent(),
+    this.shareable = const Value.absent(),
+    this.safety = const Value.absent(),
+    this.pinned = const Value.absent(),
+    this.confirmed = const Value.absent(),
+    this.source = const Value.absent(),
+    this.updatedAt = const Value.absent(),
+    this.rowid = const Value.absent(),
+  });
+  UserProfilesCompanion.insert({
+    required String field,
+    this.value = const Value.absent(),
+    this.shareable = const Value.absent(),
+    this.safety = const Value.absent(),
+    this.pinned = const Value.absent(),
+    this.confirmed = const Value.absent(),
+    this.source = const Value.absent(),
+    this.updatedAt = const Value.absent(),
+    this.rowid = const Value.absent(),
+  }) : field = Value(field);
+  static Insertable<UserProfileRow> custom({
+    Expression<String>? field,
+    Expression<String>? value,
+    Expression<int>? shareable,
+    Expression<int>? safety,
+    Expression<int>? pinned,
+    Expression<int>? confirmed,
+    Expression<String>? source,
+    Expression<DateTime>? updatedAt,
+    Expression<int>? rowid,
+  }) {
+    return RawValuesInsertable({
+      if (field != null) 'field': field,
+      if (value != null) 'value': value,
+      if (shareable != null) 'shareable': shareable,
+      if (safety != null) 'safety': safety,
+      if (pinned != null) 'pinned': pinned,
+      if (confirmed != null) 'confirmed': confirmed,
+      if (source != null) 'source': source,
+      if (updatedAt != null) 'updated_at': updatedAt,
+      if (rowid != null) 'rowid': rowid,
+    });
+  }
+
+  UserProfilesCompanion copyWith({
+    Value<String>? field,
+    Value<String>? value,
+    Value<int>? shareable,
+    Value<int>? safety,
+    Value<int>? pinned,
+    Value<int>? confirmed,
+    Value<String>? source,
+    Value<DateTime>? updatedAt,
+    Value<int>? rowid,
+  }) {
+    return UserProfilesCompanion(
+      field: field ?? this.field,
+      value: value ?? this.value,
+      shareable: shareable ?? this.shareable,
+      safety: safety ?? this.safety,
+      pinned: pinned ?? this.pinned,
+      confirmed: confirmed ?? this.confirmed,
+      source: source ?? this.source,
+      updatedAt: updatedAt ?? this.updatedAt,
+      rowid: rowid ?? this.rowid,
+    );
+  }
+
+  @override
+  Map<String, Expression> toColumns(bool nullToAbsent) {
+    final map = <String, Expression>{};
+    if (field.present) {
+      map['field'] = Variable<String>(field.value);
+    }
+    if (value.present) {
+      map['value'] = Variable<String>(value.value);
+    }
+    if (shareable.present) {
+      map['shareable'] = Variable<int>(shareable.value);
+    }
+    if (safety.present) {
+      map['safety'] = Variable<int>(safety.value);
+    }
+    if (pinned.present) {
+      map['pinned'] = Variable<int>(pinned.value);
+    }
+    if (confirmed.present) {
+      map['confirmed'] = Variable<int>(confirmed.value);
+    }
+    if (source.present) {
+      map['source'] = Variable<String>(source.value);
+    }
+    if (updatedAt.present) {
+      map['updated_at'] = Variable<DateTime>(updatedAt.value);
+    }
+    if (rowid.present) {
+      map['rowid'] = Variable<int>(rowid.value);
+    }
+    return map;
+  }
+
+  @override
+  String toString() {
+    return (StringBuffer('UserProfilesCompanion(')
+          ..write('field: $field, ')
+          ..write('value: $value, ')
+          ..write('shareable: $shareable, ')
+          ..write('safety: $safety, ')
+          ..write('pinned: $pinned, ')
+          ..write('confirmed: $confirmed, ')
+          ..write('source: $source, ')
+          ..write('updatedAt: $updatedAt, ')
+          ..write('rowid: $rowid')
+          ..write(')'))
+        .toString();
+  }
+}
+
 abstract class _$AppDatabase extends GeneratedDatabase {
   _$AppDatabase(QueryExecutor e) : super(e);
   $AppDatabaseManager get managers => $AppDatabaseManager(this);
@@ -8813,6 +9462,7 @@ abstract class _$AppDatabase extends GeneratedDatabase {
   late final $EntityFactsTable entityFacts = $EntityFactsTable(this);
   late final $EntityTurnsTable entityTurns = $EntityTurnsTable(this);
   late final $BrainWmStateTable brainWmState = $BrainWmStateTable(this);
+  late final $UserProfilesTable userProfiles = $UserProfilesTable(this);
   late final Index sessionsUpdated = Index(
     'sessions_updated',
     'CREATE INDEX sessions_updated ON sessions (updated_at)',
@@ -8891,6 +9541,7 @@ abstract class _$AppDatabase extends GeneratedDatabase {
     entityFacts,
     entityTurns,
     brainWmState,
+    userProfiles,
     sessionsUpdated,
     messagesSession,
     attachmentsSession,
@@ -10906,6 +11557,9 @@ typedef $$MemoryFactsTableCreateCompanionBuilder =
       Value<String> scopeKind,
       Value<String> scopeId,
       Value<String?> sourceSession,
+      Value<String> sourceKind,
+      Value<int> nPlus,
+      Value<int> nMinus,
       Value<String> factText,
       Value<double> weight,
       Value<DateTime> createdAt,
@@ -10922,6 +11576,9 @@ typedef $$MemoryFactsTableUpdateCompanionBuilder =
       Value<String> scopeKind,
       Value<String> scopeId,
       Value<String?> sourceSession,
+      Value<String> sourceKind,
+      Value<int> nPlus,
+      Value<int> nMinus,
       Value<String> factText,
       Value<double> weight,
       Value<DateTime> createdAt,
@@ -10967,6 +11624,21 @@ class $$MemoryFactsTableFilterComposer
 
   ColumnFilters<String> get sourceSession => $composableBuilder(
     column: $table.sourceSession,
+    builder: (column) => ColumnFilters(column),
+  );
+
+  ColumnFilters<String> get sourceKind => $composableBuilder(
+    column: $table.sourceKind,
+    builder: (column) => ColumnFilters(column),
+  );
+
+  ColumnFilters<int> get nPlus => $composableBuilder(
+    column: $table.nPlus,
+    builder: (column) => ColumnFilters(column),
+  );
+
+  ColumnFilters<int> get nMinus => $composableBuilder(
+    column: $table.nMinus,
     builder: (column) => ColumnFilters(column),
   );
 
@@ -11040,6 +11712,21 @@ class $$MemoryFactsTableOrderingComposer
     builder: (column) => ColumnOrderings(column),
   );
 
+  ColumnOrderings<String> get sourceKind => $composableBuilder(
+    column: $table.sourceKind,
+    builder: (column) => ColumnOrderings(column),
+  );
+
+  ColumnOrderings<int> get nPlus => $composableBuilder(
+    column: $table.nPlus,
+    builder: (column) => ColumnOrderings(column),
+  );
+
+  ColumnOrderings<int> get nMinus => $composableBuilder(
+    column: $table.nMinus,
+    builder: (column) => ColumnOrderings(column),
+  );
+
   ColumnOrderings<String> get factText => $composableBuilder(
     column: $table.factText,
     builder: (column) => ColumnOrderings(column),
@@ -11102,6 +11789,17 @@ class $$MemoryFactsTableAnnotationComposer
     builder: (column) => column,
   );
 
+  GeneratedColumn<String> get sourceKind => $composableBuilder(
+    column: $table.sourceKind,
+    builder: (column) => column,
+  );
+
+  GeneratedColumn<int> get nPlus =>
+      $composableBuilder(column: $table.nPlus, builder: (column) => column);
+
+  GeneratedColumn<int> get nMinus =>
+      $composableBuilder(column: $table.nMinus, builder: (column) => column);
+
   GeneratedColumn<String> get factText =>
       $composableBuilder(column: $table.factText, builder: (column) => column);
 
@@ -11160,6 +11858,9 @@ class $$MemoryFactsTableTableManager
                 Value<String> scopeKind = const Value.absent(),
                 Value<String> scopeId = const Value.absent(),
                 Value<String?> sourceSession = const Value.absent(),
+                Value<String> sourceKind = const Value.absent(),
+                Value<int> nPlus = const Value.absent(),
+                Value<int> nMinus = const Value.absent(),
                 Value<String> factText = const Value.absent(),
                 Value<double> weight = const Value.absent(),
                 Value<DateTime> createdAt = const Value.absent(),
@@ -11174,6 +11875,9 @@ class $$MemoryFactsTableTableManager
                 scopeKind: scopeKind,
                 scopeId: scopeId,
                 sourceSession: sourceSession,
+                sourceKind: sourceKind,
+                nPlus: nPlus,
+                nMinus: nMinus,
                 factText: factText,
                 weight: weight,
                 createdAt: createdAt,
@@ -11190,6 +11894,9 @@ class $$MemoryFactsTableTableManager
                 Value<String> scopeKind = const Value.absent(),
                 Value<String> scopeId = const Value.absent(),
                 Value<String?> sourceSession = const Value.absent(),
+                Value<String> sourceKind = const Value.absent(),
+                Value<int> nPlus = const Value.absent(),
+                Value<int> nMinus = const Value.absent(),
                 Value<String> factText = const Value.absent(),
                 Value<double> weight = const Value.absent(),
                 Value<DateTime> createdAt = const Value.absent(),
@@ -11204,6 +11911,9 @@ class $$MemoryFactsTableTableManager
                 scopeKind: scopeKind,
                 scopeId: scopeId,
                 sourceSession: sourceSession,
+                sourceKind: sourceKind,
+                nPlus: nPlus,
+                nMinus: nMinus,
                 factText: factText,
                 weight: weight,
                 createdAt: createdAt,
@@ -13717,6 +14427,272 @@ typedef $$BrainWmStateTableProcessedTableManager =
       BrainWmStateRow,
       PrefetchHooks Function()
     >;
+typedef $$UserProfilesTableCreateCompanionBuilder =
+    UserProfilesCompanion Function({
+      required String field,
+      Value<String> value,
+      Value<int> shareable,
+      Value<int> safety,
+      Value<int> pinned,
+      Value<int> confirmed,
+      Value<String> source,
+      Value<DateTime> updatedAt,
+      Value<int> rowid,
+    });
+typedef $$UserProfilesTableUpdateCompanionBuilder =
+    UserProfilesCompanion Function({
+      Value<String> field,
+      Value<String> value,
+      Value<int> shareable,
+      Value<int> safety,
+      Value<int> pinned,
+      Value<int> confirmed,
+      Value<String> source,
+      Value<DateTime> updatedAt,
+      Value<int> rowid,
+    });
+
+class $$UserProfilesTableFilterComposer
+    extends Composer<_$AppDatabase, $UserProfilesTable> {
+  $$UserProfilesTableFilterComposer({
+    required super.$db,
+    required super.$table,
+    super.joinBuilder,
+    super.$addJoinBuilderToRootComposer,
+    super.$removeJoinBuilderFromRootComposer,
+  });
+  ColumnFilters<String> get field => $composableBuilder(
+    column: $table.field,
+    builder: (column) => ColumnFilters(column),
+  );
+
+  ColumnFilters<String> get value => $composableBuilder(
+    column: $table.value,
+    builder: (column) => ColumnFilters(column),
+  );
+
+  ColumnFilters<int> get shareable => $composableBuilder(
+    column: $table.shareable,
+    builder: (column) => ColumnFilters(column),
+  );
+
+  ColumnFilters<int> get safety => $composableBuilder(
+    column: $table.safety,
+    builder: (column) => ColumnFilters(column),
+  );
+
+  ColumnFilters<int> get pinned => $composableBuilder(
+    column: $table.pinned,
+    builder: (column) => ColumnFilters(column),
+  );
+
+  ColumnFilters<int> get confirmed => $composableBuilder(
+    column: $table.confirmed,
+    builder: (column) => ColumnFilters(column),
+  );
+
+  ColumnFilters<String> get source => $composableBuilder(
+    column: $table.source,
+    builder: (column) => ColumnFilters(column),
+  );
+
+  ColumnFilters<DateTime> get updatedAt => $composableBuilder(
+    column: $table.updatedAt,
+    builder: (column) => ColumnFilters(column),
+  );
+}
+
+class $$UserProfilesTableOrderingComposer
+    extends Composer<_$AppDatabase, $UserProfilesTable> {
+  $$UserProfilesTableOrderingComposer({
+    required super.$db,
+    required super.$table,
+    super.joinBuilder,
+    super.$addJoinBuilderToRootComposer,
+    super.$removeJoinBuilderFromRootComposer,
+  });
+  ColumnOrderings<String> get field => $composableBuilder(
+    column: $table.field,
+    builder: (column) => ColumnOrderings(column),
+  );
+
+  ColumnOrderings<String> get value => $composableBuilder(
+    column: $table.value,
+    builder: (column) => ColumnOrderings(column),
+  );
+
+  ColumnOrderings<int> get shareable => $composableBuilder(
+    column: $table.shareable,
+    builder: (column) => ColumnOrderings(column),
+  );
+
+  ColumnOrderings<int> get safety => $composableBuilder(
+    column: $table.safety,
+    builder: (column) => ColumnOrderings(column),
+  );
+
+  ColumnOrderings<int> get pinned => $composableBuilder(
+    column: $table.pinned,
+    builder: (column) => ColumnOrderings(column),
+  );
+
+  ColumnOrderings<int> get confirmed => $composableBuilder(
+    column: $table.confirmed,
+    builder: (column) => ColumnOrderings(column),
+  );
+
+  ColumnOrderings<String> get source => $composableBuilder(
+    column: $table.source,
+    builder: (column) => ColumnOrderings(column),
+  );
+
+  ColumnOrderings<DateTime> get updatedAt => $composableBuilder(
+    column: $table.updatedAt,
+    builder: (column) => ColumnOrderings(column),
+  );
+}
+
+class $$UserProfilesTableAnnotationComposer
+    extends Composer<_$AppDatabase, $UserProfilesTable> {
+  $$UserProfilesTableAnnotationComposer({
+    required super.$db,
+    required super.$table,
+    super.joinBuilder,
+    super.$addJoinBuilderToRootComposer,
+    super.$removeJoinBuilderFromRootComposer,
+  });
+  GeneratedColumn<String> get field =>
+      $composableBuilder(column: $table.field, builder: (column) => column);
+
+  GeneratedColumn<String> get value =>
+      $composableBuilder(column: $table.value, builder: (column) => column);
+
+  GeneratedColumn<int> get shareable =>
+      $composableBuilder(column: $table.shareable, builder: (column) => column);
+
+  GeneratedColumn<int> get safety =>
+      $composableBuilder(column: $table.safety, builder: (column) => column);
+
+  GeneratedColumn<int> get pinned =>
+      $composableBuilder(column: $table.pinned, builder: (column) => column);
+
+  GeneratedColumn<int> get confirmed =>
+      $composableBuilder(column: $table.confirmed, builder: (column) => column);
+
+  GeneratedColumn<String> get source =>
+      $composableBuilder(column: $table.source, builder: (column) => column);
+
+  GeneratedColumn<DateTime> get updatedAt =>
+      $composableBuilder(column: $table.updatedAt, builder: (column) => column);
+}
+
+class $$UserProfilesTableTableManager
+    extends
+        RootTableManager<
+          _$AppDatabase,
+          $UserProfilesTable,
+          UserProfileRow,
+          $$UserProfilesTableFilterComposer,
+          $$UserProfilesTableOrderingComposer,
+          $$UserProfilesTableAnnotationComposer,
+          $$UserProfilesTableCreateCompanionBuilder,
+          $$UserProfilesTableUpdateCompanionBuilder,
+          (
+            UserProfileRow,
+            BaseReferences<_$AppDatabase, $UserProfilesTable, UserProfileRow>,
+          ),
+          UserProfileRow,
+          PrefetchHooks Function()
+        > {
+  $$UserProfilesTableTableManager(_$AppDatabase db, $UserProfilesTable table)
+    : super(
+        TableManagerState(
+          db: db,
+          table: table,
+          createFilteringComposer: () =>
+              $$UserProfilesTableFilterComposer($db: db, $table: table),
+          createOrderingComposer: () =>
+              $$UserProfilesTableOrderingComposer($db: db, $table: table),
+          createComputedFieldComposer: () =>
+              $$UserProfilesTableAnnotationComposer($db: db, $table: table),
+          updateCompanionCallback:
+              ({
+                Value<String> field = const Value.absent(),
+                Value<String> value = const Value.absent(),
+                Value<int> shareable = const Value.absent(),
+                Value<int> safety = const Value.absent(),
+                Value<int> pinned = const Value.absent(),
+                Value<int> confirmed = const Value.absent(),
+                Value<String> source = const Value.absent(),
+                Value<DateTime> updatedAt = const Value.absent(),
+                Value<int> rowid = const Value.absent(),
+              }) => UserProfilesCompanion(
+                field: field,
+                value: value,
+                shareable: shareable,
+                safety: safety,
+                pinned: pinned,
+                confirmed: confirmed,
+                source: source,
+                updatedAt: updatedAt,
+                rowid: rowid,
+              ),
+          createCompanionCallback:
+              ({
+                required String field,
+                Value<String> value = const Value.absent(),
+                Value<int> shareable = const Value.absent(),
+                Value<int> safety = const Value.absent(),
+                Value<int> pinned = const Value.absent(),
+                Value<int> confirmed = const Value.absent(),
+                Value<String> source = const Value.absent(),
+                Value<DateTime> updatedAt = const Value.absent(),
+                Value<int> rowid = const Value.absent(),
+              }) => UserProfilesCompanion.insert(
+                field: field,
+                value: value,
+                shareable: shareable,
+                safety: safety,
+                pinned: pinned,
+                confirmed: confirmed,
+                source: source,
+                updatedAt: updatedAt,
+                rowid: rowid,
+              ),
+          withReferenceMapper: (p0) => p0
+              .map(
+                (e) => (
+                  e.readTable<$UserProfilesTable, UserProfileRow>(table),
+                  BaseReferences<
+                    _$AppDatabase,
+                    $UserProfilesTable,
+                    UserProfileRow
+                  >(db, table, e),
+                ),
+              )
+              .toList(),
+          prefetchHooksCallback: null,
+        ),
+      );
+}
+
+typedef $$UserProfilesTableProcessedTableManager =
+    ProcessedTableManager<
+      _$AppDatabase,
+      $UserProfilesTable,
+      UserProfileRow,
+      $$UserProfilesTableFilterComposer,
+      $$UserProfilesTableOrderingComposer,
+      $$UserProfilesTableAnnotationComposer,
+      $$UserProfilesTableCreateCompanionBuilder,
+      $$UserProfilesTableUpdateCompanionBuilder,
+      (
+        UserProfileRow,
+        BaseReferences<_$AppDatabase, $UserProfilesTable, UserProfileRow>,
+      ),
+      UserProfileRow,
+      PrefetchHooks Function()
+    >;
 
 class $AppDatabaseManager {
   final _$AppDatabase _db;
@@ -13755,4 +14731,6 @@ class $AppDatabaseManager {
       $$EntityTurnsTableTableManager(_db, _db.entityTurns);
   $$BrainWmStateTableTableManager get brainWmState =>
       $$BrainWmStateTableTableManager(_db, _db.brainWmState);
+  $$UserProfilesTableTableManager get userProfiles =>
+      $$UserProfilesTableTableManager(_db, _db.userProfiles);
 }

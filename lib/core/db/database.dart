@@ -297,6 +297,18 @@ class MemoryFacts extends Table {
   /// 写入时的来源会话（只做溯源，**不参与可见性判断**）。
   TextColumn get sourceSession => text().nullable()();
 
+  /// v2.3.4（心智回路 P0a）：来源种类 —— `user_said` / `inferred` / `tool_result` / `consolidated`。
+  ///
+  /// 规则抽取 = `user_said`；LLM 低频补充 = `inferred`（注入标「推测」）；旧数据 = `consolidated`。
+  TextColumn get sourceKind =>
+      text().withDefault(const Constant('consolidated'))();
+
+  /// v2.3.4：用户确认次数（`conf = (n+1)/(n+m+2)` 的分子）。
+  IntColumn get nPlus => integer().withDefault(const Constant(0))();
+
+  /// v2.3.4：用户否定/纠正次数。
+  IntColumn get nMinus => integer().withDefault(const Constant(0))();
+
   /// 事实文本（`≤60 字`，已归一化掉引号/多余空白）。
   ///
   /// 列名必须是 `fact_text`：getter 叫 `text` 会和 drift 的 `Table.text()` 撞名，
@@ -348,6 +360,42 @@ class MemoryEpisodes extends Table {
 
   @override
   Set<Column<Object>> get primaryKey => <Column<Object>>{id};
+}
+
+/// `user_profile` — v2.3.5 U 层：**设备级**用户档案（跨角色共享，只收白名单字段）。
+///
+/// 不是"关于某个角色"的记忆：它是"这台设备的主人是谁 + 硬安全信息"。
+/// **自动抽取永不写这张表**；只有用户在设置页显式填写（`source='user_declared'`）
+/// 或一次性迁移来的旧名字（`inferred`）能写。安全字段（过敏/禁忌/医疗警告/紧急联系人）
+/// 强制 `safety=1, pinned=1, shareable=1`，注入时**预留预算、必注入**。
+@DataClassName('UserProfileRow')
+class UserProfiles extends Table {
+  /// 白名单字段（`name / language / timezone / allergy / contraindication /
+  /// medical_warning / emergency_contact`）。
+  TextColumn get field => text()();
+
+  TextColumn get value => text().withDefault(const Constant(''))();
+
+  /// 是否共享给**所有**角色（0/1）。
+  IntColumn get shareable => integer().withDefault(const Constant(0))();
+
+  /// 安全字段（过敏/禁忌/医疗警告/紧急联系人）：强制标 1，不提供关闭开关。
+  IntColumn get safety => integer().withDefault(const Constant(0))();
+
+  /// 固定注入（不参与配额/冷却）。
+  IntColumn get pinned => integer().withDefault(const Constant(0))();
+
+  /// 用户显式确认过（1）/ 迁移推断（0）。
+  IntColumn get confirmed => integer().withDefault(const Constant(0))();
+
+  /// `user_declared` / `inferred`。
+  TextColumn get source =>
+      text().withDefault(const Constant('user_declared'))();
+
+  DateTimeColumn get updatedAt => dateTime().clientDefault(DateTime.now)();
+
+  @override
+  Set<Column<Object>> get primaryKey => <Column<Object>>{field};
 }
 
 /// `memory_recall_stats` — 召回自学习（v1 只统计注入/用上/没用上；按角色隔离）。
@@ -595,6 +643,7 @@ class BrainWmState extends Table {
     EntityFacts,
     EntityTurns,
     BrainWmState,
+    UserProfiles,
   ],
 )
 class AppDatabase extends _$AppDatabase {
@@ -605,7 +654,7 @@ class AppDatabase extends _$AppDatabase {
   factory AppDatabase.memory() => AppDatabase(NativeDatabase.memory());
 
   @override
-  int get schemaVersion => 8;
+  int get schemaVersion => 9;
 
   @override
   MigrationStrategy get migration => MigrationStrategy(
@@ -680,6 +729,18 @@ class AppDatabase extends _$AppDatabase {
             await _tryAddColumn(m, memoryFacts, memoryFacts.scopeKind);
             await _tryAddColumn(m, memoryFacts, memoryFacts.scopeId);
             await _tryAddColumn(m, memoryFacts, memoryFacts.sourceSession);
+          }
+          if (from < 9) {
+            // v8 → v9（v0.4.56，对齐 dsh-brain v2.3.4 P0a）：
+            // 事实来源/置信计数（旧事实 = consolidated / 0 / 0 → conf 0.5）+
+            // U 层（设备级用户档案；只收白名单字段，自动抽取永不写）。
+            //
+            // 注意：**叙事态（narrative/narrativeLevel）不属于 brain** —— 文游是 App 的
+            // 独立可选插件（独立存储），不在这里加列。
+            await _tryAddColumn(m, memoryFacts, memoryFacts.sourceKind);
+            await _tryAddColumn(m, memoryFacts, memoryFacts.nPlus);
+            await _tryAddColumn(m, memoryFacts, memoryFacts.nMinus);
+            await m.createTable(userProfiles);
           }
           // 兜底：缺表/缺索引补齐。注意不能直接 `m.createAll()`：
           // 老库的索引已经存在，createAll 会再次 CREATE INDEX 报

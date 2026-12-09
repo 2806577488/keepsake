@@ -91,6 +91,184 @@ const List<String> kGlobalFactKinds = <String>[
   return (scopeKind: effective, scopeId: (scopeId ?? '').trim());
 }
 
+// ---------------------------------------------------------------------------
+// v2.3.4（心智回路 P0a）：事实来源 + 置信度 + 元认知措辞
+// ---------------------------------------------------------------------------
+
+/// 事实的**来源种类**。
+///
+/// - `user_said`：对话里明确说过的（规则抽取、手工补写）——最可信；
+/// - `inferred`：模型低频补充/推断出来的 —— 注入时标「（推测）」；
+/// - `tool_result`：工具/检索结果确认（预留，本版不产生）；
+/// - `consolidated`：旧数据 / 兜底（迁移前的事实，来源不可考）。
+const List<String> kFactSourceKinds = <String>[
+  'user_said',
+  'inferred',
+  'tool_result',
+  'consolidated',
+];
+
+/// 归一化来源种类：未知值一律当 `consolidated`（来源不可考，不假装可信）。
+String normalizeFactSource(String? kind) {
+  final value = (kind ?? '').trim();
+  return kFactSourceKinds.contains(value) ? value : 'consolidated';
+}
+
+/// 置信度低于该值时，注入的事实加「（没把握）」。
+const double kLowConfidenceThreshold = 0.4;
+
+/// 低置信/推测事实的元认知短约束（有这类事实真正注入时才追加）。
+const String kUncertainFactHint = '（不确定的记忆要明说没把握/是猜的。）';
+
+/// 置信度由**用户确认/否定计数**派生：`conf = (n+1)/(n+m+2)`（初值 0.5，保留 3 位）。
+///
+/// 注意：`used/ignored`（召回被用上/被忽略）只进召回学习，**不进 conf**。
+double factConfidence(int nPlus, int nMinus) {
+  final up = nPlus < 0 ? 0 : nPlus;
+  final down = nMinus < 0 ? 0 : nMinus;
+  return ((up + 1) / (up + down + 2) * 1000).round() / 1000;
+}
+
+/// 确认词（句首；后面必须紧跟标点或结束，避免「对不起」这类误伤）。
+final RegExp _factConfirmPattern = RegExp(
+  r'^(?:对|对的呢|对的|是的|没错|就是这样)(?:[，,。.!！?？~～、\s]|$)',
+);
+
+/// 否定/纠正词（句首；否定先判，避免「不对」被当成「对」）。
+final RegExp _factDenyPattern = RegExp(
+  r'^(?:不对|不是这样|不是|错了|你记错了)(?:[，,。.!！？~～、\s]|$)',
+);
+
+/// 从**下一轮**用户文本里识别「对上一轮记忆的确认/否定」（纯函数）。
+///
+/// 只认句首的短确认/否定语且后面紧跟标点或结束：
+/// `对/是的/没错/就是这样/对的/对的呢` → `'confirm'`；
+/// `不对/不是/不是这样/错了/你记错了` → `'deny'`；
+/// 「对不起，我问别的」「对不对？」等返回 null。
+String? detectFactFeedback(String? text) {
+  final value = (text ?? '').trim();
+  if (value.isEmpty) return null;
+  if (_factDenyPattern.hasMatch(value)) return 'deny';
+  if (_factConfirmPattern.hasMatch(value)) return 'confirm';
+  return null;
+}
+
+/// 事实的置信/来源**措辞前缀**（只加前缀，不改行格式与预算）。
+///
+/// `conf < 0.4` →「（没把握）」；`inferred` →「（推测）」；两者都命中 →「（没把握，推测）」；
+/// 高置信的 `user_said` / `consolidated` 不加前缀。
+String factWording({double? conf, String? sourceKind}) {
+  final value = conf;
+  final low = value != null && value.isFinite && value < kLowConfidenceThreshold;
+  final inferred = (sourceKind ?? '') == 'inferred';
+  if (low && inferred) return '（没把握，推测）';
+  if (low) return '（没把握）';
+  if (inferred) return '（推测）';
+  return '';
+}
+
+// ---------------------------------------------------------------------------
+// v2.3.5（心智回路 P0.5）：U 层（设备级用户档案）
+//
+// 注意：**叙事态（narrative/narrativeLevel）不属于 brain**。文游（角色扮演/叙事）是
+// App 里的独立可选插件，数据独立存储，不写入大脑记忆表；brain 这里只做 U 层。
+// ---------------------------------------------------------------------------
+
+/// U 层白名单字段：**只收身份 + 硬安全**（偏好/习惯/关系属于角色级，不进 U）。
+const List<String> kUserProfileFields = <String>[
+  'name',
+  'language',
+  'timezone',
+  'allergy',
+  'contraindication',
+  'medical_warning',
+  'emergency_contact',
+];
+
+/// 安全字段：强制 `safety=1`、`pinned=1`、`shareable=1`（不提供关闭开关）。
+const List<String> kUserProfileSafetyFields = <String>[
+  'allergy',
+  'contraindication',
+  'medical_warning',
+  'emergency_contact',
+];
+
+/// U 字段中文标签（注入用）。
+const Map<String, String> kUserProfileLabels = <String, String>{
+  'name': '称呼',
+  'language': '语言',
+  'timezone': '时区',
+  'allergy': '过敏',
+  'contraindication': '禁忌',
+  'medical_warning': '医疗警告',
+  'emergency_contact': '紧急联系人',
+};
+
+/// U 层一条字段（设备级用户档案；跨角色共享）。
+class UserProfileEntry {
+  const UserProfileEntry({
+    required this.field,
+    required this.value,
+    this.shareable = 0,
+    this.safety = 0,
+    this.pinned = 0,
+    this.confirmed = 0,
+    this.source = 'user_declared',
+    this.updatedAt,
+  });
+
+  final String field;
+  final String value;
+  final int shareable;
+  final int safety;
+  final int pinned;
+  final int confirmed;
+  final String source;
+  final DateTime? updatedAt;
+
+  /// 是否可以注入给角色：`shareable=1`，或安全/固定注入字段。
+  bool get injectable => shareable == 1 || safety == 1 || pinned == 1;
+
+  String get label => kUserProfileLabels[field] ?? field;
+}
+
+/// 渲染 U 层注入段（设备级用户档案）。
+///
+/// 只渲染 `shareable=1` 或 `safety/pinned` 的字段（调用方已传过滤后的列表）。
+/// 调用方会把它的长度从总预算里**预留**，所以它不参与配额/冷却、不会被挤掉
+/// （过敏/禁忌这类必须 100% 注入）。超长按整行裁（保留标题），不切半句。
+String renderUserProfileSection(
+  List<UserProfileEntry> rows, {
+  int maxChars = 400,
+}) {
+  if (rows.isEmpty) return '';
+  final lines = <String>['【用户档案（设备级）】'];
+  for (final row in rows) {
+    final flat = row.value.replaceAll(RegExp(r'\s+'), ' ').trim();
+    if (row.label.isEmpty || flat.isEmpty) continue;
+    final value =
+        flat.length <= 60 ? flat : '${flat.substring(0, 59)}…';
+    lines.add('- ${row.label}：$value');
+  }
+  if (lines.length <= 1) return '';
+  final text = lines.join('\n');
+  if (text.length <= maxChars) return text;
+  final kept = List<String>.of(lines);
+  while (kept.length > 1 && kept.join('\n').length > maxChars) {
+    kept.removeLast();
+  }
+  return kept.join('\n');
+}
+
+/// 当前角色 + 切换角标行（常驻可见；切角色必须显式）。
+String renderCharacterLine(String characterId, String characterName) {
+  final id = characterId.trim();
+  if (id.isEmpty) return '';
+  final name = characterName.trim();
+  final display = name.isEmpty ? id : name;
+  return '当前角色：$display';
+}
+
 /// 作用域键：同一侧只有 `scopeKind + scopeId` 相同的事实才参与相似度合并。
 String factScopeKey(String scopeKind, String scopeId) =>
     '${scopeKind.isEmpty ? 'global' : scopeKind}|$scopeId';
@@ -394,6 +572,9 @@ class MemoryFact {
     this.scopeKind = 'global',
     this.scopeId = '',
     this.sourceSession,
+    this.sourceKind = 'consolidated',
+    this.nPlus = 0,
+    this.nMinus = 0,
   });
 
   final String id;
@@ -419,6 +600,16 @@ class MemoryFact {
 
   /// 写入时的来源会话（只做溯源，不参与可见性）。
   final String? sourceSession;
+
+  /// v2.3.4：来源种类（`user_said` / `inferred` / `tool_result` / `consolidated`）。
+  final String sourceKind;
+
+  /// v2.3.4：用户确认 / 否定计数。
+  final int nPlus;
+  final int nMinus;
+
+  /// 派生置信度（不落库）：`(nPlus+1)/(nPlus+nMinus+2)`。
+  double get conf => factConfidence(nPlus, nMinus);
 
   /// 作用域键（合并去重用）。
   String get scopeKey => factScopeKey(scopeKind, scopeId);
@@ -450,6 +641,7 @@ class FactCandidate {
     this.scopeKind,
     this.scopeId,
     this.sourceSession,
+    this.sourceKind,
   });
 
   final String text;
@@ -460,6 +652,9 @@ class FactCandidate {
   final String? scopeKind;
   final String? scopeId;
   final String? sourceSession;
+
+  /// v2.3.4：逐条来源种类（不传时按调用方默认，规则抽取 = user_said）。
+  final String? sourceKind;
 }
 
 /// 一条情节记忆（`memory_episodes` 一行）。
@@ -570,6 +765,8 @@ class BrainInjection {
     this.personaLine = '',
     this.recallChars = 0,
     this.dropped = 0,
+    this.injectedFactIds = const <String>[],
+    this.explain = const <Map<String, Object?>>[],
   });
 
   /// 要追加到 system prompt 末尾的整段文本（空串表示不注入）。
@@ -589,6 +786,13 @@ class BrainInjection {
 
   /// 因预算被砍掉的条目数。
   final int dropped;
+
+  /// v2.3.4（P0a）：本轮**真正注入**的事实 id（供下一轮确认/否定计数）。
+  final List<String> injectedFactIds;
+
+  /// v2.3.4：`recall-explain` 明细：每条注入项 `{id, kind, score, components,
+  /// conf, sourceKind}`（facts 的 score/components 为 null；召回原文的 conf/sourceKind 为 null）。
+  final List<Map<String, Object?>> explain;
 
   bool get isEmpty => text.trim().isEmpty;
 

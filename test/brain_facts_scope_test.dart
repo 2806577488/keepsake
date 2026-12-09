@@ -228,7 +228,7 @@ void main() {
     });
 
     test('旧数据默认 global，新列可读写（schema 8）', () async {
-      expect(db.schemaVersion, 8);
+      expect(db.schemaVersion, 9);
       await db.into(db.memoryFacts).insert(
             MemoryFactsCompanion.insert(
               id: 'legacy-1',

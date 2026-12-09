@@ -52,8 +52,47 @@ class BrainService {
   /// 每个角色上一轮注入的条目。
   final Map<String, _PendingInjection> _pending = <String, _PendingInjection>{};
 
+  /// v2.3.4（P0a）：每个会话**上一轮真正注入**的事实 id（等下一轮确认/否定）。
+  ///
+  /// 按会话分开记，换会话不会串；每收到一条用户消息就整体消费/清空（同一条不会被连点）。
+  final Map<String, List<String>> _pendingFactIds = <String, List<String>>{};
+
   /// 每个角色已观察的轮数（决定何时生成 episode）。
   final Map<String, int> _turnCounters = <String, int>{};
+
+  /// v2.3.4：上一轮真正注入的事实 id（会话隔离；测试/调试用）。
+  List<String> pendingFactIds(String sessionId) =>
+      List<String>.unmodifiable(_pendingFactIds[(sessionId).trim()] ?? const <String>[]);
+
+  /// v2.3.4（P0a）：下一轮用户文本的「确认 / 否定」。
+  ///
+  /// - 只作用于**上一轮真正注入过的事实**（预览/未注入的不算）；
+  /// - 只认句首短确认/否定（`detectFactFeedback`：`对/是的/没错/就是这样` /
+  ///   `不对/不是/不是这样/错了/你记错了`，后面必须紧跟标点或结束）；
+  /// - 无论是否识别到信号，这轮都把待反馈列表清空（同一条不会被连点）；
+  /// - `used/ignored` 的召回归因完全不动（conf 计数与召回学习分离）。
+  ///
+  /// @returns 实际更新的事实条数。
+  Future<int> observeFactFeedback({
+    required String sessionId,
+    required String text,
+  }) async {
+    final key = sessionId.trim();
+    final ids = _pendingFactIds.remove(key) ?? const <String>[];
+    if (ids.isEmpty) return 0;
+    final signal = detectFactFeedback(text);
+    if (signal == null) return 0;
+    final delta = signal == 'confirm' ? 1 : -1;
+    var applied = 0;
+    for (final id in ids) {
+      try {
+        if (await _store.confirmFact(id, delta: delta) != null) applied += 1;
+      } catch (_) {
+        // 单条失败不影响其它
+      }
+    }
+    return applied;
+  }
 
   List<String> _termsOf(String text, {int max = 8}) {
     final grams = bigramsOf(text).toList(growable: false);
@@ -71,12 +110,31 @@ class BrainService {
     Set<String> recentMessageIds = const <String>{},
     int baseSystemChars = 0,
     List<String> entityIds = const <String>[],
+    String characterName = '',
   }) async {
     if (!config.anyEnabled || characterId.trim().isEmpty) {
       return const BrainInjection();
     }
-    final budget = config.systemInjectMaxChars - baseSystemChars;
-    if (budget <= 0) return const BrainInjection();
+
+    // v2.3.5（P0.5）：U 层（设备级用户档案）+「当前角色」行**先渲染、先预留预算**。
+    // U 的 safety/pinned 字段必须 100% 注入，不参与配额/冷却，也不被后面的回忆挤掉。
+    var profileRows = const <UserProfileEntry>[];
+    try {
+      profileRows = await _store.userProfileForPrompt();
+    } catch (_) {}
+    final profileSection = renderUserProfileSection(profileRows);
+    final characterLine = renderCharacterLine(characterId, characterName);
+    final reserved = (profileSection.isEmpty ? 0 : profileSection.length + 2) +
+        (characterLine.isEmpty ? 0 : characterLine.length + 2);
+    final budget = config.systemInjectMaxChars - baseSystemChars - reserved;
+    if (budget <= 0) {
+      // 连 U/角色行都放不下：只给它们（安全字段优先；外层 composeInjection 仍会按行兜底）。
+      final emergency = <String>[
+        if (profileSection.isNotEmpty) profileSection,
+        if (characterLine.isNotEmpty) characterLine,
+      ].join('\n\n');
+      return BrainInjection(text: emergency, personaLine: '');
+    }
 
     var personaLine = '';
     final items = <RecallItem>[];
@@ -84,6 +142,10 @@ class BrainService {
     final components = <String, Map<String, double>>{};
     final scores = <String, double>{};
     final recallLines = <String>[];
+    /// v2.3.4：注入事实的置信/来源明细（explain 用）。
+    final factExplain = <String, ({String id, String side, double conf, String sourceKind})>{};
+    /// 注入行 → 事实 id（用于算「真正注入了哪些事实」）。
+    final factLineIds = <String, String>{};
 
     final weights = await RecallWeights.load();
     final wRel = weights.weightOf('relevance');
@@ -160,6 +222,7 @@ class BrainService {
         }
 
         // 事实（v2.3.2：按作用域过滤，fail-closed；拿不到会话就只给 global）。
+        // v2.3.4：注入行前缀表达置信/来源（没把握 / 推测），不改行格式与预算。
         if (recallLines.length < config.recallTurnLimit) {
           for (final side in <String>['user', 'self']) {
             if (recallLines.length >= config.recallTurnLimit) break;
@@ -174,10 +237,20 @@ class BrainService {
             );
             for (final fact in facts) {
               if (recallLines.length >= config.recallTurnLimit) break;
+              final conf = fact.conf;
+              final sourceKind = fact.sourceKind;
+              final prefix = factWording(conf: conf, sourceKind: sourceKind);
               final line =
-                  '- ${fact.side == 'self' ? '你自己' : '用户'}：${fact.text}';
+                  '- ${fact.side == 'self' ? '你自己' : '用户'}：$prefix${fact.text}';
               recallLines.add(line);
+              factLineIds[line] = fact.id;
               items.add(RecallItem(kind: 'fact', id: fact.id, line: line));
+              factExplain[fact.id] = (
+                id: fact.id,
+                side: fact.side,
+                conf: conf,
+                sourceKind: sourceKind,
+              );
               terms[fact.id] = _termsOf(fact.text);
               components[fact.id] = recallComponents(
                 relevance: bigramRelevance(currentInput, fact.text),
@@ -223,37 +296,63 @@ class BrainService {
       }
     }
 
-    // 4) 预算内组装（先砍回忆，再砍人格；情绪行已不再注入）。
+    // 4) 预算内组装（U 层 + 角色行预留；先砍回忆，再砍人格）。
     String recallText() => recallLines.isEmpty
         ? ''
         : '【工作记忆 · 相关回忆】\n${recallLines.join('\n')}';
-    var text = <String>[
-      if (personaLine.isNotEmpty) '【人格】$personaLine',
-      if (recallLines.isNotEmpty) recallText(),
-    ].join('\n');
+    List<String> keptFactIds() => <String>[
+          for (final line in recallLines)
+            if (factLineIds[line] != null) factLineIds[line]!,
+        ];
+
+    List<String> buildParts() => <String>[
+          if (profileSection.isNotEmpty) profileSection,
+          if (personaLine.isNotEmpty) '【人格】$personaLine',
+          if (recallLines.isNotEmpty) recallText(),
+          if (characterLine.isNotEmpty) characterLine,
+        ];
+    var text = buildParts().join('\n\n');
     var dropped = 0;
     while (text.length > budget && recallLines.isNotEmpty) {
       recallLines.removeLast();
       dropped++;
-      text = <String>[
-        if (personaLine.isNotEmpty) '【人格】$personaLine',
-        if (recallLines.isNotEmpty) recallText(),
-      ].join('\n');
+      text = buildParts().join('\n\n');
     }
     if (text.length > budget) {
-      final short = <String>[
-        if (personaLine.isNotEmpty) '【人格】$personaLine',
-      ].join('\n');
-      text = short.length <= budget ? short : '';
+      personaLine = '';
+      text = buildParts().join('\n\n');
     }
+    // 极端预算下仍超（U 层本身很长）：按整行裁 U 段（保留标题）。
+    while (text.length > budget && profileSection.isNotEmpty) {
+      final rows = profileSection.split('\n');
+      if (rows.length <= 1) break;
+      final trimmed = rows.sublist(0, rows.length - 1).join('\n');
+      if (trimmed == profileSection) break;
+      text = <String>[
+        trimmed,
+        if (personaLine.isNotEmpty) '【人格】$personaLine',
+        if (recallLines.isNotEmpty) recallText(),
+        if (characterLine.isNotEmpty) characterLine,
+      ].join('\n\n');
+      if (text.length <= budget) break;
+      // 去掉最后一行再试
+      break;
+    }
+
+    final keptIdsList = keptFactIds();
+    // v2.3.4：真正注入了低置信/推测事实 → 尾部追加一句元认知短约束。
+    final needsHint = keptIdsList.any((id) {
+      final info = factExplain[id];
+      if (info == null) return false;
+      return info.conf < kLowConfidenceThreshold || info.sourceKind == 'inferred';
+    });
+    if (needsHint) text = '$text\n\n$kUncertainFactHint';
     if (text.isEmpty) return const BrainInjection();
 
-    final keptIds = <String>{
-      for (final line in recallLines)
-        for (final item in items)
-          if (line.contains(item.line)) item.id,
-    };
-    final keptItems = items.where((item) => keptIds.contains(item.id)).toList();
+    final keptItems = <RecallItem>[
+      for (final item in items)
+        if (recallLines.any((line) => line.contains(item.line))) item,
+    ];
     if (keptItems.isNotEmpty) {
       try {
         await _store.recordInjected(characterId, keptItems);
@@ -275,14 +374,47 @@ class BrainService {
       } catch (_) {}
     }
 
+    // v2.3.4（P0a）：记下本轮真正注入的事实 id（供下一轮确认/否定计数；同会话覆盖）。
+    final key = (sessionId ?? '').trim();
+    if (key.isNotEmpty) _pendingFactIds[key] = List<String>.of(keptIdsList);
+
+    // v2.3.4：`recall-explain` 明细（facts 给 conf/sourceKind；召回原文给 score/components）。
+    final explain = <Map<String, Object?>>[
+      for (final id in keptIdsList)
+        if (factExplain[id] != null)
+          <String, Object?>{
+            'id': id,
+            'kind': 'fact',
+            'side': factExplain[id]!.side,
+            'score': null,
+            'components': null,
+            'conf': factExplain[id]!.conf,
+            'sourceKind': factExplain[id]!.sourceKind,
+          },
+      for (final item in keptItems)
+        if (item.kind != 'fact')
+          <String, Object?>{
+            'id': item.id,
+            'kind': item.kind,
+            'side': null,
+            'score': scores[item.id],
+            'components': components[item.id],
+            'conf': null,
+            'sourceKind': null,
+          },
+    ];
+
     return BrainInjection(
       text: text,
       items: keptItems,
       personaLine: text.contains('【人格】') ? personaLine : '',
       recallChars: recallText().length,
       dropped: dropped,
+      injectedFactIds: keptIdsList,
+      explain: explain,
     );
   }
+
 
   /// 一轮结束后后台静默整理：情绪 / 人格 / 事实 / 情节 / 召回学习。
   Future<void> observeTurn({
@@ -339,6 +471,8 @@ class BrainService {
             userFacts,
             characterId: characterId,
             sessionId: sessionId,
+            // v2.3.4：规则抽取 = 对话里明确说过的 → user_said。
+            sourceKind: 'user_said',
           );
         }
         final selfFacts = extractSelfFacts(assistantText);
@@ -348,6 +482,7 @@ class BrainService {
             selfFacts,
             characterId: characterId,
             sessionId: sessionId,
+            sourceKind: 'user_said',
           );
         }
       } catch (_) {}
@@ -433,6 +568,36 @@ class BrainService {
   Future<BrainStats> stats({String? characterId}) =>
       _store.stats(characterId: characterId);
 
+  // -------------------------------------------------------------------------
+  // v2.3.5（P0.5）：U 层 —— 设备级用户档案（设置页显式编辑入口）
+  // -------------------------------------------------------------------------
+
+  /// U 层全部字段（按白名单顺序）。
+  Future<List<UserProfileEntry>> userProfile() => _store.listUserProfile();
+
+  /// 写一个 U 字段（白名单校验；安全字段强制 safety/pinned/shareable）。
+  ///
+  /// **只有设置页的显式编辑会调用这里；自动抽取永远不写 U。**
+  Future<({bool ok, String? reason, String field, UserProfileEntry? entry})>
+      setUserProfile({
+    required String field,
+    required String value,
+    bool? shareable,
+    bool? safety,
+    bool? pinned,
+    bool? confirmed,
+    String? source,
+  }) =>
+          _store.upsertUserProfile(
+            field: field,
+            value: value,
+            shareable: shareable,
+            safety: safety,
+            pinned: pinned,
+            confirmed: confirmed,
+            source: source,
+          );
+
   /// 导入后把整批历史「消化」进记忆层（事实 / 情节 / 人格 / 情绪）。
   ///
   /// - 幂等：已有情节的会话跳过；事实按相似度合并去重；
@@ -491,6 +656,8 @@ class BrainService {
               characterId: characterId,
               // 导入的每一批来自同一会话：event/other 归该会话作用域。
               sessionId: session.id,
+              // v2.3.4：导入的是历史里明确说过的话 → user_said。
+              sourceKind: 'user_said',
             );
           }
           final selfFacts = <FactCandidate>[];
@@ -503,6 +670,7 @@ class BrainService {
               selfFacts,
               characterId: characterId,
               sessionId: session.id,
+              sourceKind: 'user_said',
             );
           }
           final summary = summarizeEpisode(

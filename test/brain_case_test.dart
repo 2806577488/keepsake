@@ -327,8 +327,8 @@ void main() {
   // 5. DB：schema 迁移后的字段
   // -------------------------------------------------------------------------
   group('DB schema', () {
-    test('schemaVersion=8，entities.sessionId 可读写（命名实体为 NULL）', () async {
-      expect(db.schemaVersion, 8);
+    test('schemaVersion=9，entities.sessionId 可读写（命名实体为 NULL）', () async {
+      expect(db.schemaVersion, 9);
       final named = await store.upsert(
         characterId: 'c1',
         kind: 'patient',

@@ -32,12 +32,12 @@ import 'package:package_info_plus/package_info_plus.dart';
 import 'package:url_launcher/url_launcher.dart';
 
 import 'package:keepsake/core/brain/brain_service.dart';
+import 'package:keepsake/core/brain/brain_types.dart';
 import 'package:keepsake/core/characters/card_backfill_task.dart';
 import 'package:keepsake/core/characters/card_cleanup_task.dart';
 import 'package:keepsake/core/import/import_task.dart';
 import 'package:keepsake/core/providers.dart';
 import 'package:keepsake/core/search/search_config.dart';
-import 'package:keepsake/core/settings.dart';
 import 'package:keepsake/core/skins.dart' show Skin, keepsakeSkins, skinById;
 import 'package:keepsake/core/theme.dart' show KeepsakeSkinColors, KeepsakeTheme;
 import 'package:keepsake/core/update/update_service.dart';
@@ -564,6 +564,199 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
   }
 
   // -------------------------------------------------------------------------
+  // v2.3.5（P0.5）：U 层（设备级用户档案）
+  //
+  // 这是"这台设备的主人是谁 + 硬安全信息"，跨所有角色共享。
+  // **自动抽取永远不写这里**；只有用户在这个页面显式填写会写。
+  // 安全字段（过敏/禁忌/医疗警告/紧急联系人）强制 共享+固定注入，不能关闭。
+  // -------------------------------------------------------------------------
+
+  String _userProfileSubtitle(UserProfileEntry? entry) {
+    if (entry == null || entry.value.trim().isEmpty) {
+      return '未填写（点按填写）';
+    }
+    final flags = <String>[
+      if (entry.safety == 1) '安全',
+      if (entry.pinned == 1) '固定注入',
+      if (entry.shareable == 1) '跨角色共享',
+      if (entry.confirmed == 1) '已确认' else '推断',
+    ];
+    return '${entry.value}（${flags.join(' · ')}）';
+  }
+
+  Future<void> _userProfile() async {
+    final service = BrainService(ref.read(databaseProvider));
+    List<UserProfileEntry> rows;
+    try {
+      rows = await service.userProfile();
+    } catch (_) {
+      rows = const <UserProfileEntry>[];
+    }
+    if (!mounted) return;
+    final byField = <String, UserProfileEntry>{
+      for (final row in rows) row.field: row,
+    };
+    await showDialog<void>(
+      context: context,
+      builder: (dialogContext) {
+        final s = KeepsakeSkinColors.of(dialogContext);
+        final theme = Theme.of(dialogContext);
+        return AlertDialog(
+          shape: RoundedRectangleBorder(borderRadius: s.rSheet),
+          title: const Text('设备级用户档案'),
+          content: SizedBox(
+            width: _dialogWidth(dialogContext),
+            child: SingleChildScrollView(
+              child: Column(
+                mainAxisSize: MainAxisSize.min,
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Text(
+                    '这台设备的"你"：跨所有角色共享。'
+                    '安全字段（过敏 / 禁忌 / 医疗警告 / 紧急联系人）强制共享、'
+                    '固定注入，不能关闭。自动整理永远不会写入这里。',
+                    style: theme.textTheme.bodySmall,
+                  ),
+                  const SizedBox(height: 8),
+                  for (final field in kUserProfileFields)
+                    ListTile(
+                      dense: true,
+                      contentPadding: EdgeInsets.zero,
+                      title: Text(kUserProfileLabels[field] ?? field),
+                      subtitle: Text(
+                        _userProfileSubtitle(byField[field]),
+                        maxLines: 2,
+                        overflow: TextOverflow.ellipsis,
+                      ),
+                      trailing: const Icon(Icons.edit_outlined, size: 18),
+                      onTap: () async {
+                        final saved = await _editUserProfileField(
+                          service,
+                          field,
+                          byField[field],
+                        );
+                        if (!dialogContext.mounted) return;
+                        Navigator.of(dialogContext).pop();
+                        if (saved && mounted) await _userProfile();
+                      },
+                    ),
+                ],
+              ),
+            ),
+          ),
+          actions: [
+            TextButton(
+              style: TextButton.styleFrom(
+                minimumSize: const Size(64, KeepsakeTheme.sheetButtonHeight),
+              ),
+              onPressed: () => Navigator.of(dialogContext).pop(),
+              child: const Text('关闭'),
+            ),
+          ],
+        );
+      },
+    );
+  }
+
+  Future<bool> _editUserProfileField(
+    BrainService service,
+    String field,
+    UserProfileEntry? current,
+  ) async {
+    final safetyField = kUserProfileSafetyFields.contains(field);
+    final controller = TextEditingController(text: current?.value ?? '');
+    var shareable = safetyField || (current?.shareable ?? 1) == 1;
+    final result = await showDialog<({String value, bool shareable})>(
+      context: context,
+      builder: (dialogContext) {
+        final s = KeepsakeSkinColors.of(dialogContext);
+        return StatefulBuilder(
+          builder: (context, setLocal) => AlertDialog(
+            shape: RoundedRectangleBorder(borderRadius: s.rSheet),
+            title: Text(kUserProfileLabels[field] ?? field),
+            content: SizedBox(
+              width: _dialogWidth(dialogContext, max: 420),
+              child: Column(
+                mainAxisSize: MainAxisSize.min,
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  TextField(
+                    controller: controller,
+                    autofocus: true,
+                    decoration: InputDecoration(
+                      hintText: kUserProfileLabels[field] ?? field,
+                      border: const OutlineInputBorder(),
+                    ),
+                  ),
+                  const SizedBox(height: 8),
+                  SwitchListTile(
+                    contentPadding: EdgeInsets.zero,
+                    title: const Text('记入所有角色（共享）'),
+                    subtitle: Text(
+                      safetyField
+                          ? '安全字段强制共享，不能关闭'
+                          : '关闭后只留在这台设备的档案里，不注入任何角色的对话',
+                    ),
+                    value: shareable,
+                    onChanged: safetyField
+                        ? null
+                        : (value) => setLocal(() => shareable = value),
+                  ),
+                  if (safetyField)
+                    Text(
+                      '安全字段（过敏/禁忌/医疗警告/紧急联系人）会自动固定注入、'
+                      '不参与预算裁剪。',
+                      style: Theme.of(dialogContext).textTheme.bodySmall,
+                    ),
+                ],
+              ),
+            ),
+            actions: [
+              TextButton(
+                style: TextButton.styleFrom(
+                  minimumSize: const Size(64, KeepsakeTheme.sheetButtonHeight),
+                ),
+                onPressed: () => Navigator.of(dialogContext).pop(),
+                child: const Text('取消'),
+              ),
+              FilledButton(
+                style: FilledButton.styleFrom(
+                  minimumSize: const Size(64, KeepsakeTheme.sheetButtonHeight),
+                ),
+                onPressed: () => Navigator.of(dialogContext).pop(
+                  (value: controller.text.trim(), shareable: shareable),
+                ),
+                child: const Text('保存'),
+              ),
+            ],
+          ),
+        );
+      },
+    );
+    if (result == null || !mounted) return false;
+    if (result.value.isEmpty) {
+      _toast('未填写，已跳过');
+      return false;
+    }
+    try {
+      final out = await service.setUserProfile(
+        field: field,
+        value: result.value,
+        shareable: safetyField ? true : result.shareable,
+      );
+      if (!out.ok) {
+        _toast('保存失败：${out.reason ?? '未知原因'}');
+        return false;
+      }
+      _toast('已保存${kUserProfileLabels[field] ?? field}');
+      return true;
+    } catch (error) {
+      _toast('保存失败：$error');
+      return false;
+    }
+  }
+
+  // -------------------------------------------------------------------------
   // 配色方案（皮肤注册表；加皮肤只改 core/skins.dart）
   // -------------------------------------------------------------------------
 
@@ -786,11 +979,48 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
               onChanged: (value) =>
                   ref.read(settingsProvider.notifier).setPersonaEnabled(value),
             ),
+            // v2.3.5（P0.5）：U 层（设备级用户档案）——只显式填写，自动抽取永不写。
+            ListTile(
+              leading: const Icon(Icons.badge_outlined),
+              title: const Text('设备级用户档案'),
+              subtitle: const Text('称呼 / 语言 / 过敏 / 禁忌 / 紧急联系人：跨所有角色共享，安全字段强制注入'),
+              onTap: _userProfile,
+            ),
+            // v2.3.4（P0a）：debug 时写 recall-explain 日志。
+            SwitchListTile(
+              secondary: const Icon(Icons.bug_report_outlined),
+              title: const Text('记忆调试日志'),
+              subtitle: const Text('每轮写入 recall-explain（id / 评分 / 置信度 / 来源）'),
+              value: settings.brainDebug,
+              onChanged: (value) =>
+                  ref.read(settingsProvider.notifier).setBrainDebug(value),
+            ),
             ListTile(
               leading: Icon(Icons.delete_sweep_outlined, color: s.c.errC),
               title: Text('清空记忆数据', style: TextStyle(color: s.c.errC)),
               subtitle: const Text('只清整理出的记忆，聊天原文全部保留'),
               onTap: _clearMemory,
+            ),
+
+            // v0.4.56：**文游（独立可选插件）占位** —— 不属于「大脑」，数据独立存储，
+            // 本轮只放一个默认关闭的开关 + 说明，不接线任何逻辑，也不写 brain 表。
+            const _SectionTitle('文游（可选）'),
+            Padding(
+              padding: const EdgeInsets.fromLTRB(16, 0, 16, 4),
+              child: Text(
+                '文游（角色扮演 / 叙事）使用独立数据，不写入大脑记忆；开启后另行配置。'
+                '本版只是占位，打开开关不会改变任何现有行为。',
+                style: Theme.of(context).textTheme.bodySmall,
+              ),
+            ),
+            SwitchListTile(
+              secondary: const Icon(Icons.theater_comedy_outlined),
+              title: const Text('文游模式'),
+              subtitle: const Text('默认关闭；开启后另行配置（本版暂未接线）'),
+              value: settings.storyModeEnabled,
+              onChanged: (value) => ref
+                  .read(settingsProvider.notifier)
+                  .setStoryModeEnabled(value),
             ),
 
             const _SectionTitle('用量'),

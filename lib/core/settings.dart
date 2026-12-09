@@ -114,6 +114,8 @@ class Settings {
     this.caseAnchorEnabled = true,
     this.caseSymptomTerms = '',
     this.factScopeFilter = true,
+    this.brainDebug = false,
+    this.storyModeEnabled = false,
   });
 
   const Settings.defaults() : this();
@@ -192,6 +194,18 @@ class Settings {
   /// 关掉 = 退回"全池"（排障/滚动升级用，跨会话事实会重新串味，不建议长期关）。
   final bool factScopeFilter;
 
+  /// v2.3.4（P0a）：brain 调试日志（`recall-explain`）开关，默认关。
+  ///
+  /// 开启后每轮注入会多打一条 `recall-explain`（id / kind / score / conf / sourceKind），
+  /// 只写调试日志，不做运行时自改。
+  final bool brainDebug;
+
+  /// **文游（可选插件）占位开关，默认关；本轮不接线任何逻辑。**
+  ///
+  /// 文游（角色扮演/叙事）使用**独立数据**，不写入大脑记忆表；开启后另行配置。
+  /// 这里只存一个开关值，brain 层绝不读取它（见 `test/brain_sync_test.dart` 的边界断言）。
+  final bool storyModeEnabled;
+
   /// 大脑是否至少有开关打开。
   bool get brainAnyEnabled => memoryEnabled || moodEnabled || personaEnabled;
 
@@ -228,6 +242,8 @@ class Settings {
     bool? caseAnchorEnabled,
     String? caseSymptomTerms,
     bool? factScopeFilter,
+    bool? brainDebug,
+    bool? storyModeEnabled,
   }) {
     return Settings(
       systemPrompt: systemPrompt ?? this.systemPrompt,
@@ -252,6 +268,8 @@ class Settings {
       caseAnchorEnabled: caseAnchorEnabled ?? this.caseAnchorEnabled,
       caseSymptomTerms: caseSymptomTerms ?? this.caseSymptomTerms,
       factScopeFilter: factScopeFilter ?? this.factScopeFilter,
+      brainDebug: brainDebug ?? this.brainDebug,
+      storyModeEnabled: storyModeEnabled ?? this.storyModeEnabled,
     );
   }
 
@@ -278,6 +296,8 @@ class Settings {
     'case_anchor_enabled': caseAnchorEnabled,
     'case_symptom_terms': caseSymptomTerms,
     'fact_scope_filter': factScopeFilter,
+    'brain_debug': brainDebug,
+    'story_mode_enabled': storyModeEnabled,
   };
 
   /// 容错解析：缺字段用默认值；snake/camel 都接受。
@@ -320,6 +340,9 @@ class Settings {
           _str(json, 'case_symptom_terms', 'caseSymptomTerms') ?? '',
       factScopeFilter:
           _bool(json, 'fact_scope_filter', 'factScopeFilter') ?? true,
+      brainDebug: _bool(json, 'brain_debug', 'brainDebug') ?? false,
+      storyModeEnabled:
+          _bool(json, 'story_mode_enabled', 'storyModeEnabled') ?? false,
     );
   }
 
@@ -350,7 +373,9 @@ class Settings {
       other.personaEnabled == personaEnabled &&
       other.caseAnchorEnabled == caseAnchorEnabled &&
       other.caseSymptomTerms == caseSymptomTerms &&
-      other.factScopeFilter == factScopeFilter;
+      other.factScopeFilter == factScopeFilter &&
+      other.brainDebug == brainDebug &&
+      other.storyModeEnabled == storyModeEnabled;
 
   @override
   int get hashCode => Object.hashAll(<Object?>[
@@ -375,6 +400,8 @@ class Settings {
     caseAnchorEnabled,
     caseSymptomTerms,
     factScopeFilter,
+    brainDebug,
+    storyModeEnabled,
   ]);
 
   @override
@@ -467,6 +494,8 @@ class SettingsStore extends ChangeNotifier {
     bool? caseAnchorEnabled,
     String? caseSymptomTerms,
     bool? factScopeFilter,
+    bool? brainDebug,
+    bool? storyModeEnabled,
   }) => update(
     _value.copyWith(
       systemPrompt: systemPrompt,
@@ -490,6 +519,8 @@ class SettingsStore extends ChangeNotifier {
       caseAnchorEnabled: caseAnchorEnabled,
       caseSymptomTerms: caseSymptomTerms,
       factScopeFilter: factScopeFilter,
+      brainDebug: brainDebug,
+      storyModeEnabled: storyModeEnabled,
     ),
   );
 
@@ -605,6 +636,14 @@ class SettingsController extends Notifier<Settings> {
   /// v2.3.2 事实作用域过滤开关（默认开；关掉退回"全池"）。
   Future<void> setFactScopeFilter(bool enabled) =>
       store.patch(factScopeFilter: enabled);
+
+  /// v2.3.4：brain 调试日志（`recall-explain`）。
+  Future<void> setBrainDebug(bool enabled) =>
+      store.patch(brainDebug: enabled);
+
+  /// 文游（可选插件）占位开关：**只存值，本轮没有任何逻辑读取它**。
+  Future<void> setStoryModeEnabled(bool enabled) =>
+      store.patch(storyModeEnabled: enabled);
 
   Future<void> reset() => store.reset();
 }
