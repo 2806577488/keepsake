@@ -32,6 +32,7 @@ import 'package:package_info_plus/package_info_plus.dart';
 import 'package:url_launcher/url_launcher.dart';
 
 import 'package:keepsake/core/brain/brain_service.dart';
+import 'package:keepsake/core/brain/brain_competence.dart';
 import 'package:keepsake/core/brain/brain_types.dart';
 import 'package:keepsake/core/characters/card_backfill_task.dart';
 import 'package:keepsake/core/characters/card_cleanup_task.dart';
@@ -42,6 +43,7 @@ import 'package:keepsake/core/skins.dart' show Skin, keepsakeSkins, skinById;
 import 'package:keepsake/core/theme.dart' show KeepsakeSkinColors, KeepsakeTheme;
 import 'package:keepsake/core/update/update_service.dart';
 import 'package:keepsake/features/settings/export_tile.dart';
+import 'package:keepsake/features/story/story_settings_tile.dart';
 import 'package:keepsake/features/sessions/delete_task.dart';
 import 'package:keepsake/features/settings/brain_layers_screen.dart';
 import 'package:keepsake/features/settings/data_maintenance_section.dart';
@@ -757,6 +759,228 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
   }
 
   // -------------------------------------------------------------------------
+  // v2.3.6（P0.6）：能力档案 K（用户级）+ 三级护栏
+  //
+  // 铁律（与设置项无关，写死在 brain 层）：硬安全（剂量上下限/配伍红线/U 层过敏禁忌）
+  // 不随能力档位变；不可逆动作永远要确认；**不提供"拒绝"档**。
+  // 证据只能把档位抬到"熟手"，专家必须用户在这里显式声明。
+  // -------------------------------------------------------------------------
+
+  String _competenceExplainText(CompetenceExplain explain) {
+    final parts = explain.breakdown.components.entries
+        .where((entry) => entry.value.abs() > 0.0001)
+        .map((entry) => '${entry.key} ${entry.value.toStringAsFixed(2)}')
+        .toList(growable: false);
+    final declared = explain.declared ?? 'auto';
+    final override = explain.overriddenByDeclaration ? ' · 声明覆盖' : '';
+    return 'E=${explain.evidence.toStringAsFixed(3)} · 声明=$declared$override'
+        ' · 分项：${parts.isEmpty ? '无（沉默不计分）' : parts.join('，')}'
+        ' · decay=${explain.breakdown.decay.toStringAsFixed(2)}'
+        '（未用 ${explain.breakdown.daysIdle.toStringAsFixed(1)} 天，半衰期 180 天）'
+        ' · 术语密度=heuristic';
+  }
+
+  Future<void> _competence() async {
+    final service = BrainService(ref.read(databaseProvider));
+    List<CompetenceExplain> rows;
+    List<GuardrailLogEntry> logs;
+    try {
+      rows = await service.competenceList();
+      logs = await service.guardrailLog(limit: 5);
+    } catch (_) {
+      rows = const <CompetenceExplain>[];
+      logs = const <GuardrailLogEntry>[];
+    }
+    if (rows.isEmpty) {
+      try {
+        rows = <CompetenceExplain>[await service.competenceOf()];
+      } catch (_) {}
+    }
+    if (!mounted) return;
+    await showDialog<void>(
+      context: context,
+      builder: (dialogContext) {
+        final s = KeepsakeSkinColors.of(dialogContext);
+        final theme = Theme.of(dialogContext);
+        return AlertDialog(
+          shape: RoundedRectangleBorder(borderRadius: s.rSheet),
+          title: const Text('能力档位（设备级）'),
+          content: SizedBox(
+            width: _dialogWidth(dialogContext),
+            child: SingleChildScrollView(
+              child: Column(
+                mainAxisSize: MainAxisSize.min,
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Text(
+                    '能力是**用户级**的（不随角色卡变）。证据最多把档位抬到"熟手"，'
+                    '专家只能由你声明。档位只改说明深度/是否要一句确认；'
+                    '硬安全（剂量上限、配伍禁忌、过敏禁忌）与档位无关，命中一律提示；'
+                    '不提供"拒绝"档。',
+                    style: theme.textTheme.bodySmall,
+                  ),
+                  const SizedBox(height: 8),
+                  for (final explain in rows)
+                    ListTile(
+                      dense: true,
+                      contentPadding: EdgeInsets.zero,
+                      title: Text(
+                        '${explain.domain} · ${explain.levelLabel}'
+                        '（${kGuardrailTierLabels[tierOfCompetenceLevel(explain.level)] ?? ''}）',
+                      ),
+                      subtitle: Text(
+                        _competenceExplainText(explain),
+                        style: theme.textTheme.bodySmall,
+                      ),
+                      trailing: const Icon(Icons.tune, size: 18),
+                      onTap: () async {
+                        final saved = await _declareCompetence(
+                          service,
+                          explain.domain,
+                          explain.declared,
+                        );
+                        if (!dialogContext.mounted) return;
+                        Navigator.of(dialogContext).pop();
+                        if (saved && mounted) await _competence();
+                      },
+                    ),
+                  const Divider(height: 16),
+                  TextButton.icon(
+                    icon: const Icon(Icons.add, size: 18),
+                    label: const Text('声明其他域的档位'),
+                    onPressed: () async {
+                      final saved = await _declareNewCompetenceDomain(service);
+                      if (!dialogContext.mounted) return;
+                      Navigator.of(dialogContext).pop();
+                      if (saved && mounted) await _competence();
+                    },
+                  ),
+                  Text('最近护栏评估', style: theme.textTheme.titleSmall),
+                  const SizedBox(height: 4),
+                  if (logs.isEmpty)
+                    Text('还没有评估记录（每轮对话会评估一次）。',
+                        style: theme.textTheme.bodySmall)
+                  else
+                    for (final log in logs)
+                      Padding(
+                        padding: const EdgeInsets.only(bottom: 2),
+                        child: Text(
+                          '· ${log.domain} / ${kCompetenceLevelLabels[log.level] ?? log.level ?? '?'}'
+                          '（${kGuardrailTierLabels[log.tier] ?? log.tier ?? '?'}）'
+                          ' · ${log.action == 'confirm' ? '等确认' : '直接给'}'
+                          '${log.hardChecks.isEmpty ? '' : ' · 硬检查 ${log.hardChecks.length} 条：${log.hardChecks.first.message}'}',
+                          style: theme.textTheme.bodySmall,
+                        ),
+                      ),
+                ],
+              ),
+            ),
+          ),
+          actions: [
+            TextButton(
+              style: TextButton.styleFrom(
+                minimumSize: const Size(64, KeepsakeTheme.sheetButtonHeight),
+              ),
+              onPressed: () => Navigator.of(dialogContext).pop(),
+              child: const Text('关闭'),
+            ),
+          ],
+        );
+      },
+    );
+  }
+
+  Future<bool> _declareCompetence(
+    BrainService service,
+    String domain,
+    String? currentDeclared,
+  ) async {
+    final picked = await _pickCompetenceLevel(domain, currentDeclared);
+    if (picked == null) return false;
+    try {
+      await service.setCompetenceLevel(domain, picked);
+      _toast('已设置 $domain：${picked == 'auto' ? '按证据' : kCompetenceLevelLabels[picked]}');
+      return true;
+    } catch (error) {
+      _toast('设置失败：$error');
+      return false;
+    }
+  }
+
+  Future<bool> _declareNewCompetenceDomain(BrainService service) async {
+    final controller = TextEditingController(text: kDefaultCompetenceDomain);
+    final domain = await showDialog<String>(
+      context: context,
+      builder: (dialogContext) => AlertDialog(
+        shape: RoundedRectangleBorder(
+          borderRadius: KeepsakeSkinColors.of(dialogContext).rSheet,
+        ),
+        title: const Text('能力域'),
+        content: TextField(
+          controller: controller,
+          autofocus: true,
+          decoration: const InputDecoration(
+            hintText: '例：中医 / 法律 / 健身',
+            border: OutlineInputBorder(),
+          ),
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.of(dialogContext).pop(),
+            child: const Text('取消'),
+          ),
+          FilledButton(
+            onPressed: () =>
+                Navigator.of(dialogContext).pop(controller.text.trim()),
+            child: const Text('下一步'),
+          ),
+        ],
+      ),
+    );
+    if (domain == null || domain.isEmpty || !mounted) return false;
+    return _declareCompetence(service, normalizeCompetenceDomain(domain), null);
+  }
+
+  Future<String?> _pickCompetenceLevel(
+    String domain,
+    String? currentDeclared,
+  ) async {
+    final current = currentDeclared ?? 'auto';
+    return showDialog<String>(
+      context: context,
+      builder: (dialogContext) => SimpleDialog(
+        shape: RoundedRectangleBorder(
+          borderRadius: KeepsakeSkinColors.of(dialogContext).rSheet,
+        ),
+        title: Text('$domain 按什么水平对待？'),
+        children: <Widget>[
+          for (final option in <({String value, String label, String hint})>[
+            (value: 'auto', label: '按证据（auto）', hint: '证据最多到"熟手"'),
+            (value: 'novice', label: '新手', hint: '说明档：附依据与禁忌，建议复核'),
+            (value: 'practitioner', label: '熟手', hint: '提示档：标出不寻常处，等一句确认'),
+            (value: 'expert', label: '专家', hint: '跟随档：直接给结论；硬安全仍不跳过'),
+          ])
+            SimpleDialogOption(
+              onPressed: () => Navigator.of(dialogContext).pop(option.value),
+              child: ListTile(
+                contentPadding: EdgeInsets.zero,
+                title: Row(
+                  children: [
+                    Expanded(child: Text(option.label)),
+                    if (option.value == current)
+                      const Icon(Icons.check, size: 18),
+                  ],
+                ),
+                subtitle: Text(option.hint),
+              ),
+            ),
+        ],
+      ),
+    );
+  }
+
+
+  // -------------------------------------------------------------------------
   // 配色方案（皮肤注册表；加皮肤只改 core/skins.dart）
   // -------------------------------------------------------------------------
 
@@ -986,11 +1210,18 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
               subtitle: const Text('称呼 / 语言 / 过敏 / 禁忌 / 紧急联系人：跨所有角色共享，安全字段强制注入'),
               onTap: _userProfile,
             ),
+            // v2.3.6（P0.6）：能力档案 K（用户级）+ 三级护栏。
+            ListTile(
+              leading: const Icon(Icons.school_outlined),
+              title: const Text('能力档位'),
+              subtitle: const Text('用户级（不随角色变）：跟随 / 提示 / 说明；硬安全与档位无关'),
+              onTap: _competence,
+            ),
             // v2.3.4（P0a）：debug 时写 recall-explain 日志。
             SwitchListTile(
               secondary: const Icon(Icons.bug_report_outlined),
               title: const Text('记忆调试日志'),
-              subtitle: const Text('每轮写入 recall-explain（id / 评分 / 置信度 / 来源）'),
+              subtitle: const Text('每轮写入 recall-explain（id / 评分 / 置信度 / 来源 / 能力档位）'),
               value: settings.brainDebug,
               onChanged: (value) =>
                   ref.read(settingsProvider.notifier).setBrainDebug(value),
@@ -1002,26 +1233,18 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
               onTap: _clearMemory,
             ),
 
-            // v0.4.56：**文游（独立可选插件）占位** —— 不属于「大脑」，数据独立存储，
-            // 本轮只放一个默认关闭的开关 + 说明，不接线任何逻辑，也不写 brain 表。
+            // v0.4.57：**文游（独立可选插件）** —— 不属于「大脑」，数据独立存储；
+            // 分区标题与插入位置由设置页负责，内容行由另一 agent 的 `StorySettingsTile` 提供。
             const _SectionTitle('文游（可选）'),
             Padding(
               padding: const EdgeInsets.fromLTRB(16, 0, 16, 4),
               child: Text(
-                '文游（角色扮演 / 叙事）使用独立数据，不写入大脑记忆；开启后另行配置。'
-                '本版只是占位，打开开关不会改变任何现有行为。',
+                '文游（角色扮演 / 叙事）是独立可选插件：使用独立数据，不写入大脑记忆；'
+                '默认关闭，只在叙事态使用信念/词汇。',
                 style: Theme.of(context).textTheme.bodySmall,
               ),
             ),
-            SwitchListTile(
-              secondary: const Icon(Icons.theater_comedy_outlined),
-              title: const Text('文游模式'),
-              subtitle: const Text('默认关闭；开启后另行配置（本版暂未接线）'),
-              value: settings.storyModeEnabled,
-              onChanged: (value) => ref
-                  .read(settingsProvider.notifier)
-                  .setStoryModeEnabled(value),
-            ),
+            const StorySettingsTile(),
 
             const _SectionTitle('用量'),
             const TotalUsageTile(),
