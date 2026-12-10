@@ -8,6 +8,7 @@ import 'dart:io';
 
 import 'package:package_info_plus/package_info_plus.dart';
 import 'package:path_provider/path_provider.dart';
+import 'package:permission_handler/permission_handler.dart';
 
 import 'api/provider_models.dart';
 import 'db/database.dart';
@@ -34,7 +35,9 @@ Future<String> buildDiagnosticsText({
   }
 
   buffer
-    ..writeln('系统：${Platform.operatingSystem} ${Platform.operatingSystemVersion}')
+    ..writeln(
+      '系统：${Platform.operatingSystem} ${Platform.operatingSystemVersion}',
+    )
     ..writeln();
 
   buffer
@@ -62,9 +65,35 @@ Future<String> buildDiagnosticsText({
     )
     ..writeln(
       '  上下文：'
-      '${settings.contextKeepRounds <= 0 ? '不限制' : '最近 ${settings.contextKeepRounds} 轮'}',
+      '${settings.contextKeepRounds <= 0 ? '不限制' : '最近 ${settings.contextKeepRounds} 轮'}'
+      ' / 窗口 ${settings.contextWindowTokens} tokens',
+    )
+    ..writeln(
+      '  语音：音色 ${settings.ttsVoice.trim().isEmpty ? '默认' : settings.ttsVoice}'
+      ' / 语速 ${settings.ttsSpeed.toStringAsFixed(2)}',
+    )
+    ..writeln(
+      '  病例锚/事实作用域：${_on(settings.caseAnchorEnabled)}/'
+      '${_on(settings.factScopeFilter)}',
+    )
+    ..writeln(
+      '  文游模式：${_on(settings.storyModeEnabled)}'
+      '${settings.storyModeEnabled ? '（${settings.storyExtractPolicy.name}）' : ''}',
     )
     ..writeln();
+
+  buffer.writeln('运行环境：');
+  buffer.writeln('  语言：${Platform.localeName}');
+  try {
+    final notification = await Permission.notification.status;
+    final microphone = await Permission.microphone.status;
+    buffer
+      ..writeln('  通知权限：${_permission(notification)}')
+      ..writeln('  麦克风权限：${_permission(microphone)}');
+  } catch (_) {
+    buffer.writeln('  权限：读取失败（非 Android 或插件不可用）');
+  }
+  buffer.writeln();
 
   try {
     final sessions = await db.allSessions();
@@ -73,14 +102,41 @@ Future<String> buildDiagnosticsText({
     buffer.writeln('会话数：读取失败');
   }
 
+  buffer.writeln('数据量（只计数，不含内容）：');
+  final counts = <String, String>{
+    '消息': 'messages',
+    '附件': 'attachments',
+    '角色卡': 'characters',
+    '记忆': 'memory_facts',
+    '实体': 'entities',
+    '实体要点': 'entity_facts',
+    '护栏日志': 'guardrail_log',
+  };
+  for (final entry in counts.entries) {
+    final count = await _tableCount(db, entry.value);
+    buffer.writeln('  ${entry.key}：${count ?? '读取失败'}');
+  }
+  buffer.writeln();
+
   try {
     final dir = await getApplicationSupportDirectory();
     final file = File('${dir.path}${Platform.pathSeparator}keepsake.sqlite');
     if (file.existsSync()) {
       final sizeKb = file.lengthSync() / 1024;
-      buffer.writeln(
-        '数据库：${file.path}（${sizeKb.toStringAsFixed(1)} KB）',
-      );
+      final wal = File('${file.path}-wal');
+      final walKb = wal.existsSync() ? wal.lengthSync() / 1024 : 0.0;
+      buffer.writeln('数据库：${file.path}（${sizeKb.toStringAsFixed(1)} KB）');
+      buffer.writeln('WAL：${walKb.toStringAsFixed(1)} KB');
+      try {
+        final version = await db
+            .customSelect('PRAGMA user_version')
+            .getSingle();
+        buffer.writeln('schema_version：${version.data['user_version']}');
+        final check = await db.customSelect('PRAGMA quick_check').getSingle();
+        buffer.writeln('完整性：${check.data['quick_check']}');
+      } catch (error) {
+        buffer.writeln('数据库检查：失败（$error）');
+      }
     }
   } catch (_) {
     // 路径读不到就跳过，不影响其它信息。
@@ -90,6 +146,26 @@ Future<String> buildDiagnosticsText({
 }
 
 String _on(bool value) => value ? '开' : '关';
+
+String _permission(PermissionStatus status) {
+  if (status.isGranted) return '已允许';
+  if (status.isPermanentlyDenied) return '永久拒绝';
+  if (status.isDenied) return '未允许';
+  if (status.isRestricted) return '受限';
+  if (status.isLimited) return '部分允许';
+  return '未知';
+}
+
+Future<int?> _tableCount(AppDatabase db, String table) async {
+  try {
+    final row = await db
+        .customSelect('SELECT COUNT(*) AS c FROM $table')
+        .getSingle();
+    return row.read<int>('c');
+  } catch (_) {
+    return null;
+  }
+}
 
 /// 写进临时目录并返回文件（分享用）。
 Future<File> exportDiagnosticsFile({

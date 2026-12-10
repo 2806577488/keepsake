@@ -8,7 +8,8 @@
 library;
 
 import 'package:flutter/material.dart';
-import 'package:share_plus/share_plus.dart';
+import 'package:keepsake/core/share/share_service.dart';
+import 'package:keepsake/core/ui/share_sheet.dart';
 
 /// 给 `TextField` / `SelectableText` 的 `contextMenuBuilder` 用。
 Widget keepsakeContextMenu(
@@ -50,10 +51,12 @@ Widget keepsakeContextMenu(
         label: '分享',
         onPressed: () {
           final text = selection.textInside(value.text);
+          // 工具栏移除后这个 context 会失效，先拿 Navigator 的稳定 context。
+          final shareContext = Navigator.of(context).context;
           ContextMenuController.removeAny();
           final trimmed = text.trim();
           if (trimmed.isNotEmpty) {
-            SharePlus.instance.share(ShareParams(text: trimmed));
+            showShareSheet(shareContext, payload: SharePayload(text: trimmed));
           }
         },
       ),

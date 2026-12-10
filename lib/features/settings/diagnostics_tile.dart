@@ -6,9 +6,9 @@ library;
 
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
-import 'package:share_plus/share_plus.dart';
-
 import 'package:keepsake/core/diagnostics.dart';
+import 'package:keepsake/core/share/share_service.dart';
+import 'package:keepsake/core/ui/share_sheet.dart';
 import 'package:keepsake/core/providers.dart';
 
 import '../../core/ui/toast.dart';
@@ -38,17 +38,15 @@ class _DiagnosticsTileState extends ConsumerState<DiagnosticsTile> {
         provider: ref.read(providerBookProvider).current,
       );
       if (!mounted) return;
-      try {
-        await SharePlus.instance.share(
-          ShareParams(
-            files: <XFile>[XFile(file.path, mimeType: 'text/plain')],
+      if (mounted) {
+        await showShareSheet(
+          context,
+          payload: SharePayload(
+            path: file.path,
+            mime: 'text/plain',
             subject: 'Keepsake 诊断信息',
-            // v0.4.66：文件分享只发 EXTRA_STREAM。同时带 text 会让部分
-            // 厂商（华为）的直接分享目标全部变成「无法使用直接分享功能」。
           ),
         );
-      } catch (_) {
-        // 分享取消/平台不支持：文件已生成，不当作失败。
       }
       if (mounted) _toast('诊断日志已导出');
     } catch (error) {

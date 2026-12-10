@@ -10,7 +10,8 @@ library;
 
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
-import 'package:share_plus/share_plus.dart';
+import 'package:keepsake/core/share/share_service.dart';
+import 'package:keepsake/core/ui/share_sheet.dart';
 
 import 'package:keepsake/core/export/exporter.dart';
 import 'package:keepsake/core/providers.dart';
@@ -51,15 +52,15 @@ class _ExportBackupTileState extends ConsumerState<ExportBackupTile> {
     try {
       final result = await exportToFile(db);
       if (!mounted) return;
-      try {
-        await SharePlus.instance.share(
-          ShareParams(
-            files: <XFile>[XFile(result.path, mimeType: 'application/zip')],
+      if (mounted) {
+        await showShareSheet(
+          context,
+          payload: SharePayload(
+            path: result.path,
+            mime: 'application/zip',
             subject: result.fileName,
           ),
         );
-      } catch (_) {
-        // 分享取消/平台不支持时不算导出失败，至少告诉用户文件已生成。
       }
       if (mounted) _toast('已导出 ${result.sessions} 个对话');
     } catch (error) {

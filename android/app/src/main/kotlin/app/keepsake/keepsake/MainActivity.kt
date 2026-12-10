@@ -45,6 +45,7 @@ class MainActivity : FlutterActivity() {
     private val updateChannelName = "keepsake/update"
     private val galleryChannelName = "keepsake/gallery"
     private val mediaChannelName = "keepsake/media"
+    private val shareChannelName = "keepsake/share"
 
     /**
      * 更新通道的引用：`keepsake/update` 是**双向**的 ——
@@ -221,6 +222,55 @@ class MainActivity : FlutterActivity() {
         ).show()
     }
 
+    /** v0.4.67：定向分享；packageName 为空时退回系统 Chooser。 */
+    private fun share(call: MethodCall, result: MethodChannel.Result) {
+        val targetPackage = call.argument<String>("packageName")?.trim().orEmpty()
+        val text = call.argument<String>("text")
+        val subject = call.argument<String>("subject")
+        val path = call.argument<String>("path")
+        val mime = call.argument<String>("mime")?.trim()
+            ?.takeIf { it.isNotEmpty() }
+            ?: if (path.isNullOrBlank()) "text/plain" else "*/*"
+        if (text.isNullOrBlank() && path.isNullOrBlank()) {
+            result.error("BAD_ARGS", "text/path 至少一个", null)
+            return
+        }
+        val send = Intent(Intent.ACTION_SEND).apply {
+            type = mime
+            if (!text.isNullOrBlank()) putExtra(Intent.EXTRA_TEXT, text)
+            if (!subject.isNullOrBlank()) putExtra(Intent.EXTRA_SUBJECT, subject)
+            if (!path.isNullOrBlank()) {
+                val file = File(path)
+                if (!file.isFile) {
+                    result.error("FILE_MISSING", "文件不存在：$path", null)
+                    return
+                }
+                val uri = FileProvider.getUriForFile(
+                    this@MainActivity,
+                    "${applicationContext.packageName}.fileprovider",
+                    file,
+                )
+                putExtra(Intent.EXTRA_STREAM, uri)
+                clipData = ClipData.newRawUri("", uri)
+                addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+            }
+            if (targetPackage.isNotEmpty()) setPackage(targetPackage)
+            addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+        }
+        try {
+            if (targetPackage.isEmpty()) {
+                startActivity(Intent.createChooser(send, "分享"))
+            } else {
+                startActivity(send)
+            }
+            result.success(true)
+        } catch (_: ActivityNotFoundException) {
+            result.error("NOT_INSTALLED", "未安装：$targetPackage", null)
+        } catch (error: Exception) {
+            result.error("SHARE_FAILED", error.message, null)
+        }
+    }
+
     override fun configureFlutterEngine(flutterEngine: FlutterEngine) {
         super.configureFlutterEngine(flutterEngine)
         val update = MethodChannel(flutterEngine.dartExecutor.binaryMessenger, updateChannelName)
@@ -242,6 +292,14 @@ class MainActivity : FlutterActivity() {
                     "applyPatch" -> applyPatch(call, result)
                     // 完整包下载后的 sha256 校验（E-24）：Dart 侧没有加密库。
                     "fileSha256" -> fileSha256(call.argument<String>("path"), result)
+                    else -> result.notImplemented()
+                }
+            }
+        // v0.4.67：自绘分享面板的定向分享（微信/QQ 按包名拉起；空包名 = 系统 Chooser）。
+        MethodChannel(flutterEngine.dartExecutor.binaryMessenger, shareChannelName)
+            .setMethodCallHandler { call, result ->
+                when (call.method) {
+                    "share" -> share(call, result)
                     else -> result.notImplemented()
                 }
             }

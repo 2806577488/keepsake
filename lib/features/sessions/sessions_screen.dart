@@ -28,7 +28,8 @@ import 'dart:async';
 import 'package:file_picker/file_picker.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
-import 'package:share_plus/share_plus.dart';
+import 'package:keepsake/core/share/share_service.dart';
+import 'package:keepsake/core/ui/share_sheet.dart';
 
 import 'package:keepsake/core/brain/brain_service.dart';
 import 'package:keepsake/core/characters/character_service.dart';
@@ -41,10 +42,13 @@ import 'package:keepsake/core/skin_tokens.dart'
 import 'package:keepsake/core/theme.dart';
 import 'package:keepsake/core/usage/usage_store.dart';
 import 'package:keepsake/features/chat/chat_screen.dart';
+
 import 'swipe_reveal_delete.dart';
+
 import 'package:keepsake/features/sessions/delete_task.dart';
 import 'package:keepsake/features/sessions/sessions_providers.dart';
 import 'package:keepsake/features/settings/settings_screen.dart';
+
 import '../../core/ui/toast.dart';
 
 /// 会话列表首页。
@@ -324,34 +328,35 @@ class _SessionsScreenState extends ConsumerState<SessionsScreen> {
     if (_selectedIds.isEmpty) return;
     final List<String> ids = _selectedIds.toList(growable: false);
     final int count = ids.length;
-    final bool confirmed = (await showDialog<bool>(
-      context: context,
-      builder: (dialogContext) => AlertDialog(
-        title: const Text('删除会话'),
-        content: Text('删除选中的 $count 个会话？无法恢复'),
-        actions: [
-          TextButton(
-            onPressed: () => Navigator.of(dialogContext).pop(false),
-            child: const Text('取消'),
+    final bool confirmed =
+        (await showDialog<bool>(
+          context: context,
+          builder: (dialogContext) => AlertDialog(
+            title: const Text('删除会话'),
+            content: Text('删除选中的 $count 个会话？无法恢复'),
+            actions: [
+              TextButton(
+                onPressed: () => Navigator.of(dialogContext).pop(false),
+                child: const Text('取消'),
+              ),
+              FilledButton(
+                style: FilledButton.styleFrom(
+                  backgroundColor: Theme.of(dialogContext).colorScheme.error,
+                  foregroundColor: Theme.of(dialogContext).colorScheme.onError,
+                ),
+                onPressed: () => Navigator.of(dialogContext).pop(true),
+                child: Text('删除 $count 个'),
+              ),
+            ],
           ),
-          FilledButton(
-            style: FilledButton.styleFrom(
-              backgroundColor: Theme.of(dialogContext).colorScheme.error,
-              foregroundColor: Theme.of(dialogContext).colorScheme.onError,
-            ),
-            onPressed: () => Navigator.of(dialogContext).pop(true),
-            child: Text('删除 $count 个'),
-          ),
-        ],
-      ),
-    )) ?? false;
+        )) ??
+        false;
     if (!confirmed || !mounted) return;
 
     // 角色卡 id 先收集好（后台任务里清理孤儿卡要用）。
     final Set<String> characterIds = <String>{
       for (final session in allSessions)
-        if (ids.contains(session.id) &&
-            (session.characterId ?? '').isNotEmpty)
+        if (ids.contains(session.id) && (session.characterId ?? '').isNotEmpty)
           session.characterId!,
     };
 
@@ -412,9 +417,7 @@ class _SessionsScreenState extends ConsumerState<SessionsScreen> {
             ),
             const Divider(height: 1),
             ListTile(
-              leading: Icon(
-                s.icon(filled: Icons.close, outlined: Icons.close),
-              ),
+              leading: Icon(s.icon(filled: Icons.close, outlined: Icons.close)),
               title: const Text('取消'),
               onTap: () => Navigator.of(sheetContext).pop(),
             ),
@@ -508,9 +511,11 @@ class _SessionsScreenState extends ConsumerState<SessionsScreen> {
   /// 出口 ②：`share_plus` 系统分享面板。
   Future<void> _shareSubsetZip(ExportResult result) async {
     try {
-      await SharePlus.instance.share(
-        ShareParams(
-          files: <XFile>[XFile(result.path, mimeType: 'application/zip')],
+      await showShareSheet(
+        context,
+        payload: SharePayload(
+          path: result.path,
+          mime: 'application/zip',
           subject: result.fileName,
         ),
       );
@@ -619,9 +624,11 @@ class _SessionsScreenState extends ConsumerState<SessionsScreen> {
   String _clockLabel(DateTime time) {
     final local = time.toLocal();
     final now = DateTime.now();
-    final days = DateTime(now.year, now.month, now.day)
-        .difference(DateTime(local.year, local.month, local.day))
-        .inDays;
+    final days = DateTime(
+      now.year,
+      now.month,
+      now.day,
+    ).difference(DateTime(local.year, local.month, local.day)).inDays;
     final hour = local.hour.toString().padLeft(2, '0');
     final minute = local.minute.toString().padLeft(2, '0');
     if (days <= 0) return '今天 $hour:$minute';
@@ -707,10 +714,7 @@ class _SessionsScreenState extends ConsumerState<SessionsScreen> {
                   ),
               ]
             : _selecting
-            ? _buildSelectionActions(
-                sessions,
-                loading: sessionsAsync.isLoading,
-              )
+            ? _buildSelectionActions(sessions, loading: sessionsAsync.isLoading)
             : [
                 IconButton(
                   tooltip: '搜索',
@@ -778,9 +782,7 @@ class _SessionsScreenState extends ConsumerState<SessionsScreen> {
         icon: Icon(
           allSelected ? Icons.deselect : Icons.select_all,
           size: s.iconSize,
-          color: loading
-              ? s.c.onV.withValues(alpha: 0.38)
-              : s.iconColor,
+          color: loading ? s.c.onV.withValues(alpha: 0.38) : s.iconColor,
         ),
         onPressed: loading ? null : () => _toggleSelectAll(sessions),
       ),
@@ -794,10 +796,7 @@ class _SessionsScreenState extends ConsumerState<SessionsScreen> {
                 child: CircularProgressIndicator(strokeWidth: 2),
               )
             : Icon(
-                s.icon(
-                  filled: Icons.open_in_new,
-                  outlined: Icons.open_in_new,
-                ),
+                s.icon(filled: Icons.open_in_new, outlined: Icons.open_in_new),
                 size: s.iconSize,
                 color: s.iconColor,
               ),
@@ -907,10 +906,7 @@ class _SessionsScreenState extends ConsumerState<SessionsScreen> {
           } catch (_) {
             // 插队失败不影响打开会话。
           }
-          _openSession(
-            session.id,
-            initialTitle: sessionDisplayTitle(session),
-          );
+          _openSession(session.id, initialTitle: sessionDisplayTitle(session));
         },
         onLongPress: () {
           if (_selecting) {
@@ -1714,5 +1710,3 @@ class _DeleteProgressBannerState extends ConsumerState<_DeleteProgressBanner> {
     );
   }
 }
-
-

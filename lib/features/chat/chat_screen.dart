@@ -23,13 +23,15 @@ library;
 
 import 'dart:async';
 import 'dart:io';
+
 import 'package:file_picker/file_picker.dart';
 import 'package:image_picker/image_picker.dart';
 import 'package:permission_handler/permission_handler.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
-import 'package:share_plus/share_plus.dart';
+import 'package:keepsake/core/share/share_service.dart';
+import 'package:keepsake/core/ui/share_sheet.dart';
 import 'package:url_launcher/url_launcher.dart';
 
 import '../../core/chat/attachments.dart' show AttachmentRules;
@@ -40,8 +42,7 @@ import '../../core/story/story_session_meta.dart';
 import '../../core/story/story_store.dart' show storyStoreProvider;
 // 为什么：chip 的图标 15 / 字号 12 只在 token 层有常量，页面里写死会和三套皮肤脱节。
 import '../../core/skin_tokens.dart' show kChipFontSize, kChipIconSize;
-import '../../core/theme.dart'
-    show KeepsakeSkinColors, KeepsakeTheme;
+import '../../core/theme.dart' show KeepsakeSkinColors, KeepsakeTheme;
 import '../../core/ui/toast.dart' show showTopToast;
 import '../../core/ui/selection_menu.dart' show keepsakeContextMenu;
 import '../../core/voice/voice_error.dart'
@@ -325,7 +326,9 @@ class _ChatScreenState extends ConsumerState<ChatScreen> {
     final double? oldMax = _scroll.hasClients
         ? _scroll.position.maxScrollExtent
         : null;
-    final double? oldPixels = _scroll.hasClients ? _scroll.position.pixels : null;
+    final double? oldPixels = _scroll.hasClients
+        ? _scroll.position.pixels
+        : null;
     setState(() => _windowStart = next);
     WidgetsBinding.instance.addPostFrameCallback((_) {
       if (!mounted || !_scroll.hasClients) return;
@@ -487,7 +490,9 @@ class _ChatScreenState extends ConsumerState<ChatScreen> {
                 style: TextStyle(
                   color: storyEnabled
                       ? null
-                      : theme.colorScheme.onSurfaceVariant.withValues(alpha: 0.5),
+                      : theme.colorScheme.onSurfaceVariant.withValues(
+                          alpha: 0.5,
+                        ),
                 ),
               ),
               subtitle: Text(
@@ -1151,10 +1156,13 @@ class _ChatScreenState extends ConsumerState<ChatScreen> {
       return;
     }
     try {
-      await SharePlus.instance.share(
-        ShareParams(
+      await showShareSheet(
+        context,
+        payload: SharePayload(
           text: markdown,
-          subject: state.title.trim().isEmpty ? kShareUntitledTitle : state.title,
+          subject: state.title.trim().isEmpty
+              ? kShareUntitledTitle
+              : state.title,
         ),
       );
       _toast('已分享会话文本');
@@ -1170,9 +1178,12 @@ class _ChatScreenState extends ConsumerState<ChatScreen> {
         ref.read(databaseProvider),
         <String>[widget.sessionId],
       );
-      await SharePlus.instance.share(
-        ShareParams(
-          files: <XFile>[XFile(result.path, mimeType: 'application/zip')],
+      if (!mounted) return;
+      await showShareSheet(
+        context,
+        payload: SharePayload(
+          path: result.path,
+          mime: 'application/zip',
           subject: result.fileName,
         ),
       );
@@ -1202,9 +1213,7 @@ class _ChatScreenState extends ConsumerState<ChatScreen> {
         onCopy: () => unawaited(_copyMessage(message)),
         // v0.4.54：用户消息的动作条直接给「编辑重发」，不再靠长按弹菜单
         //（长按已经被正文选择占用，菜单很难按出来）。
-        onEdit: message.isUser
-            ? () => unawaited(_editMessage(message))
-            : null,
+        onEdit: message.isUser ? () => unawaited(_editMessage(message)) : null,
         onDelete: () => unawaited(_confirmDeleteMessage(message)),
         onOpenLink: (String text, String? href, String title) =>
             unawaited(_openLink(href)),
@@ -1335,8 +1344,7 @@ class _ChatScreenState extends ConsumerState<ChatScreen> {
               overflow: TextOverflow.ellipsis,
               style: theme.textTheme.titleMedium?.copyWith(
                 // 为什么：字重跟皮肤走，H 的「重」不能靠页面写死 w600。
-                fontWeight:
-                    KeepsakeSkinColors.of(context).titleWeight,
+                fontWeight: KeepsakeSkinColors.of(context).titleWeight,
                 color: Theme.of(context).colorScheme.onSurface,
               ),
             ),
@@ -1436,39 +1444,44 @@ class _ChatScreenState extends ConsumerState<ChatScreen> {
                           _controller.setSearchEnabled(!state.searchEnabled),
                         ),
                         onToggleThinking: () => unawaited(
-                          _controller.setThinkingEnabled(!state.thinkingEnabled),
+                          _controller.setThinkingEnabled(
+                            !state.thinkingEnabled,
+                          ),
                         ),
-                        onEditThinkingLevel: () => unawaited(_editThinkingLevel()),
-                        onEditContextBudget: () => unawaited(_editContextBudget()),
+                        onEditThinkingLevel: () =>
+                            unawaited(_editThinkingLevel()),
+                        onEditContextBudget: () =>
+                            unawaited(_editContextBudget()),
                       ),
                     ),
                     // 只在离开底部时出现；右对齐到芯片行末尾，不占独立行。
                     ValueListenableBuilder<bool>(
                       valueListenable: _autoFollow,
-                      builder: (
-                        BuildContext context,
-                        bool autoFollow,
-                        Widget? child,
-                      ) {
-                        if (autoFollow || state.messages.isEmpty) {
-                          return const SizedBox.shrink();
-                        }
-                        final skin = KeepsakeSkinColors.of(context);
-                        return Padding(
-                          padding: const EdgeInsets.only(
-                            left: 6,
-                            right: KeepsakeTheme.pagePadding,
-                          ),
-                          child: _ArrowButton(
-                            icon: skin.icon(
-                              filled: Icons.keyboard_arrow_down,
-                              outlined: Icons.keyboard_arrow_down,
-                            ),
-                            tooltip: '回到底部',
-                            onPressed: _jumpToBottom,
-                          ),
-                        );
-                      },
+                      builder:
+                          (
+                            BuildContext context,
+                            bool autoFollow,
+                            Widget? child,
+                          ) {
+                            if (autoFollow || state.messages.isEmpty) {
+                              return const SizedBox.shrink();
+                            }
+                            final skin = KeepsakeSkinColors.of(context);
+                            return Padding(
+                              padding: const EdgeInsets.only(
+                                left: 6,
+                                right: KeepsakeTheme.pagePadding,
+                              ),
+                              child: _ArrowButton(
+                                icon: skin.icon(
+                                  filled: Icons.keyboard_arrow_down,
+                                  outlined: Icons.keyboard_arrow_down,
+                                ),
+                                tooltip: '回到底部',
+                                onPressed: _jumpToBottom,
+                              ),
+                            );
+                          },
                     ),
                   ],
                 ),
@@ -1903,7 +1916,8 @@ class _MessageBubble extends StatelessWidget {
         (!isUser && message.blocks.isNotEmpty);
     // v0.4.54：用户气泡也给动作条（至少「复制 / 更多」）。长按菜单要跟正文
     // 选择竞争，光靠长按经常按不出来，得有个固定入口。
-    final hasFooter = isUser ||
+    final hasFooter =
+        isUser ||
         message.plainText.isNotEmpty ||
         message.streaming ||
         message.error;
@@ -1913,114 +1927,114 @@ class _MessageBubble extends StatelessWidget {
     // 每个子项自己带，代码块才能「通栏出血」贴到气泡内缘（Container 不吃负 margin）。
     final bubble = Container(
       decoration: BoxDecoration(
-          color: bubbleColor,
-          borderRadius: radius,
-          // 为什么：错误气泡用红描边；普通气泡只有 E 有 1px 发丝描边（其余皮肤 hairlineBorder 为 null）。
-          border: message.error
-              ? Border.all(color: scheme.error.withValues(alpha: 0.6))
-              : skin.hairlineBorder,
-        ),
-        clipBehavior: Clip.antiAlias,
-        child: Column(
-          crossAxisAlignment: CrossAxisAlignment.start,
-          mainAxisSize: MainAxisSize.min,
-          children: <Widget>[
-            if (!isUser && message.thinking.trim().isNotEmpty)
-              Padding(
-                // 思考面板内距跟正文一致（助手 16/14）。
-                padding: EdgeInsets.fromLTRB(padH, padTop, padH, 0),
-                child: _ThinkingPanel(
-                  thinking: message.thinking,
-                  seconds: message.thinkingSeconds,
-                  streaming: message.thinkingNow,
-                ),
+        color: bubbleColor,
+        borderRadius: radius,
+        // 为什么：错误气泡用红描边；普通气泡只有 E 有 1px 发丝描边（其余皮肤 hairlineBorder 为 null）。
+        border: message.error
+            ? Border.all(color: scheme.error.withValues(alpha: 0.6))
+            : skin.hairlineBorder,
+      ),
+      clipBehavior: Clip.antiAlias,
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        mainAxisSize: MainAxisSize.min,
+        children: <Widget>[
+          if (!isUser && message.thinking.trim().isNotEmpty)
+            Padding(
+              // 思考面板内距跟正文一致（助手 16/14）。
+              padding: EdgeInsets.fromLTRB(padH, padTop, padH, 0),
+              child: _ThinkingPanel(
+                thinking: message.thinking,
+                seconds: message.thinkingSeconds,
+                streaming: message.thinkingNow,
               ),
-            if (showStreamStatus)
-              Padding(
-                padding: EdgeInsets.fromLTRB(padH, padTop, padH, 0),
-                child: _StreamStatus(searching: message.searchingNow),
-              ),
-            if (showBody)
-              DefaultTextStyle.merge(
-                style: TextStyle(color: textColor),
-                child: isUser
-                    // 用户气泡内距 14/10、正文 fsBody + 皮肤行高（SPEC §4.3）。
-                    ? Padding(
-                        padding: EdgeInsets.symmetric(
-                          horizontal: padH,
-                          vertical: padTop,
-                        ),
-                        child: SelectableText(
-                          message.plainText,
-                          contextMenuBuilder: keepsakeContextMenu,
-                          style: theme.textTheme.bodyLarge?.copyWith(
-                            fontSize: skin.fsBody,
-                            height: skin.lineHeight,
-                            color: textColor,
-                          ),
-                        ),
-                      )
-                    : _AssistantBody(
-                        message: message,
-                        onOpenLink: onOpenLink,
-                        rich: rich,
+            ),
+          if (showStreamStatus)
+            Padding(
+              padding: EdgeInsets.fromLTRB(padH, padTop, padH, 0),
+              child: _StreamStatus(searching: message.searchingNow),
+            ),
+          if (showBody)
+            DefaultTextStyle.merge(
+              style: TextStyle(color: textColor),
+              child: isUser
+                  // 用户气泡内距 14/10、正文 fsBody + 皮肤行高（SPEC §4.3）。
+                  ? Padding(
+                      padding: EdgeInsets.symmetric(
+                        horizontal: padH,
+                        vertical: padTop,
                       ),
-              ),
-            if (message.attachments.isNotEmpty)
-              Padding(
-                padding: EdgeInsets.fromLTRB(
-                  padH,
-                  showBody || showStreamStatus ? 8 : padTop,
-                  padH,
-                  0,
-                ),
-                child: _MessageAttachments(
-                  attachments: message.attachments,
-                  onToast: onToast,
-                ),
-              ),
-            if (message.searchSources.isNotEmpty)
-              Padding(
-                padding: EdgeInsets.fromLTRB(padH, 8, padH, 0),
-                child: _SearchSourcesView(
-                  sources: message.searchSources,
-                  onOpen: (String url) => onOpenLink(url, url, ''),
-                ),
-              ),
-            if (message.error)
-              Padding(
-                padding: EdgeInsets.fromLTRB(padH, 6, padH, 0),
-                child: Row(
-                  mainAxisSize: MainAxisSize.min,
-                  children: <Widget>[
-                    Icon(Icons.error_outline, size: 13, color: scheme.error),
-                    const SizedBox(width: 4),
-                    Text(
-                      '这条回答中断了',
-                      style: theme.textTheme.labelSmall?.copyWith(
-                        color: scheme.error,
+                      child: SelectableText(
+                        message.plainText,
+                        contextMenuBuilder: keepsakeContextMenu,
+                        style: theme.textTheme.bodyLarge?.copyWith(
+                          fontSize: skin.fsBody,
+                          height: skin.lineHeight,
+                          color: textColor,
+                        ),
                       ),
+                    )
+                  : _AssistantBody(
+                      message: message,
+                      onOpenLink: onOpenLink,
+                      rich: rich,
                     ),
-                  ],
-                ),
+            ),
+          if (message.attachments.isNotEmpty)
+            Padding(
+              padding: EdgeInsets.fromLTRB(
+                padH,
+                showBody || showStreamStatus ? 8 : padTop,
+                padH,
+                0,
               ),
-            if (message.streaming && message.text.trim().isNotEmpty)
-              Padding(
-                padding: EdgeInsets.fromLTRB(padH, 6, padH, 0),
-                child: SizedBox(
-                  width: 12,
-                  height: 12,
-                  child: CircularProgressIndicator(
-                    strokeWidth: 1.6,
-                    color: scheme.primary,
+              child: _MessageAttachments(
+                attachments: message.attachments,
+                onToast: onToast,
+              ),
+            ),
+          if (message.searchSources.isNotEmpty)
+            Padding(
+              padding: EdgeInsets.fromLTRB(padH, 8, padH, 0),
+              child: _SearchSourcesView(
+                sources: message.searchSources,
+                onOpen: (String url) => onOpenLink(url, url, ''),
+              ),
+            ),
+          if (message.error)
+            Padding(
+              padding: EdgeInsets.fromLTRB(padH, 6, padH, 0),
+              child: Row(
+                mainAxisSize: MainAxisSize.min,
+                children: <Widget>[
+                  Icon(Icons.error_outline, size: 13, color: scheme.error),
+                  const SizedBox(width: 4),
+                  Text(
+                    '这条回答中断了',
+                    style: theme.textTheme.labelSmall?.copyWith(
+                      color: scheme.error,
+                    ),
                   ),
+                ],
+              ),
+            ),
+          if (message.streaming && message.text.trim().isNotEmpty)
+            Padding(
+              padding: EdgeInsets.fromLTRB(padH, 6, padH, 0),
+              child: SizedBox(
+                width: 12,
+                height: 12,
+                child: CircularProgressIndicator(
+                  strokeWidth: 1.6,
+                  color: scheme.primary,
                 ),
               ),
-            // 底部统一留白（正文块的段落只带顶部间距，避免上下叠成双倍）；
-            // 数值与垂直内距一致，气泡上下才对称。
-            SizedBox(height: padTop),
-          ],
-        ),
+            ),
+          // 底部统一留白（正文块的段落只带顶部间距，避免上下叠成双倍）；
+          // 数值与垂直内距一致，气泡上下才对称。
+          SizedBox(height: padTop),
+        ],
+      ),
     );
 
     // 气泡宽 76% 封顶（README §4.3）：窄屏/折叠屏都按屏宽比例封顶。
@@ -2032,9 +2046,7 @@ class _MessageBubble extends StatelessWidget {
     Widget bubbleBlock = ConstrainedBox(
       constraints: BoxConstraints(
         maxWidth: bubbleMax,
-        minWidth: streamingAssistant
-            ? bubbleMax
-            : (showStreamStatus ? 144 : 0),
+        minWidth: streamingAssistant ? bubbleMax : (showStreamStatus ? 144 : 0),
       ),
       child: bubble,
     );
@@ -2052,10 +2064,8 @@ class _MessageBubble extends StatelessWidget {
     // 动作条：朗读 / 复制 / 重答 / 分支，图标 15、文字 12、图标↔文字 5、
     // 项间距 16、整行左缩进 30（SPEC §4.4）。
     List<Widget> actionItems() => <Widget>[
-      if (!isUser && message.plainText.isNotEmpty) _SpeakAction(
-        text: message.plainText,
-        onToast: onToast,
-      ),
+      if (!isUser && message.plainText.isNotEmpty)
+        _SpeakAction(text: message.plainText, onToast: onToast),
       _ActionItem(
         icon: skin.icon(
           filled: Icons.content_copy,
@@ -2065,9 +2075,7 @@ class _MessageBubble extends StatelessWidget {
         onTap: onCopy,
       ),
       if (!isUser && onRegenerate != null)
-        _RegenerateButton(
-          onPressed: message.streaming ? null : onRegenerate,
-        ),
+        _RegenerateButton(onPressed: message.streaming ? null : onRegenerate),
       if (!isUser && hasBranches)
         _ActionItem(
           icon: skin.icon(
@@ -2127,8 +2135,9 @@ class _MessageBubble extends StatelessWidget {
         children: <Widget>[
           Row(
             mainAxisSize: MainAxisSize.max,
-            mainAxisAlignment:
-                isUser ? MainAxisAlignment.end : MainAxisAlignment.start,
+            mainAxisAlignment: isUser
+                ? MainAxisAlignment.end
+                : MainAxisAlignment.start,
             crossAxisAlignment: CrossAxisAlignment.start,
             children: <Widget>[
               if (!isUser)
@@ -2415,8 +2424,7 @@ class _ThinkingPanelState extends State<_ThinkingPanel> {
                           child: SizedBox(
                             width: 10,
                             height: 10,
-                            child:
-                                CircularProgressIndicator(strokeWidth: 1.4),
+                            child: CircularProgressIndicator(strokeWidth: 1.4),
                           ),
                         ),
                       Text(
@@ -3133,7 +3141,9 @@ class _ComposerTools extends StatelessWidget {
     // 不写「思考 中」（会被读成「正在思考中」）。
     return SingleChildScrollView(
       scrollDirection: Axis.horizontal,
-      padding: const EdgeInsets.symmetric(horizontal: KeepsakeTheme.pagePadding),
+      padding: const EdgeInsets.symmetric(
+        horizontal: KeepsakeTheme.pagePadding,
+      ),
       child: Row(
         children: <Widget>[
           _ToolChip(
@@ -3149,9 +3159,7 @@ class _ComposerTools extends StatelessWidget {
           ),
           _ToolChip(
             label: supportsThinking
-                ? (thinkingEnabled
-                      ? '思考 · ${thinkingLevel.label}'
-                      : '思考 · 关')
+                ? (thinkingEnabled ? '思考 · ${thinkingLevel.label}' : '思考 · 关')
                 : '思考 · 不支持',
             icon: skin.icon(
               filled: Icons.lightbulb,
@@ -3335,7 +3343,11 @@ class _PendingChips extends StatelessWidget {
                 GestureDetector(
                   // 图片附件：点缩略图 → 全屏预览（可关闭 / 删除）。
                   onTap: attachment.isImage
-                      ? () => _openAttachmentPreview(context, attachment, onRemove)
+                      ? () => _openAttachmentPreview(
+                          context,
+                          attachment,
+                          onRemove,
+                        )
                       : null,
                   child: _AttachmentView(
                     attachment: attachment,
@@ -3557,7 +3569,9 @@ class _InputBarState extends State<_InputBar> {
                           borderRadius: skin.rField,
                           border: Border.all(
                             width: 1,
-                            color: recording ? scheme.error : Colors.transparent,
+                            color: recording
+                                ? scheme.error
+                                : Colors.transparent,
                           ),
                         ),
                         child: Row(
@@ -3949,14 +3963,13 @@ class _RegenerateButton extends StatelessWidget {
 ///
 /// 为什么抽出来：朗读 / 复制 / 重答 / 分支四项的文字必须完全同款，
 /// 任何一项写死字号都会在切换皮肤时跟其他项对不齐。
-TextStyle _actionLabelStyle(KeepsakeSkinColors skin, Color color) =>
-    TextStyle(
-      fontSize: KeepsakeTheme.actionFontSize,
-      color: color,
-      fontFamily: skin.fontFamily,
-      fontFamilyFallback: skin.fontFamilyFallback,
-      height: 1.2,
-    );
+TextStyle _actionLabelStyle(KeepsakeSkinColors skin, Color color) => TextStyle(
+  fontSize: KeepsakeTheme.actionFontSize,
+  color: color,
+  fontFamily: skin.fontFamily,
+  fontFamilyFallback: skin.fontFamilyFallback,
+  height: 1.2,
+);
 
 /// 动作条的一项（朗读 / 复制 / 重答 / 分支）：图标 15 + 间隙 5 + 文字 12。
 class _ActionItem extends StatelessWidget {
