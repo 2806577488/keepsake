@@ -7,6 +7,8 @@ import 'package:keepsake/core/brain/brain_entities_store.dart';
 import 'package:keepsake/core/providers.dart';
 import 'package:keepsake/core/theme.dart';
 
+import 'character_picker_sheet.dart';
+
 /// 「大脑分层」查看页（v0.4.36）。
 ///
 /// App 里对应 dsh-brain 的命令：
@@ -51,6 +53,25 @@ class _BrainLayersScreenState extends ConsumerState<BrainLayersScreen> {
     } catch (_) {
       if (mounted) setState(() => _loading = false);
     }
+  }
+
+  /// 打开可搜索的角色选择弹层（v0.4.64：不再把所有卡渲染成 chips）。
+  CharacterRow? get _selectedCard {
+    for (final CharacterRow card in _cards) {
+      if (card.id == _selectedId) return card;
+    }
+    return _cards.isEmpty ? null : _cards.first;
+  }
+
+  Future<void> _pickCard() async {
+    final CharacterRow? selected = await showCharacterPicker(
+      context,
+      cards: _cards,
+      selectedId: _selectedId,
+    );
+    if (selected == null || !mounted) return;
+    setState(() => _selectedId = selected.id);
+    await _loadLayer(selected.id);
   }
 
   Future<void> _loadLayer(String characterId) async {
@@ -209,23 +230,32 @@ class _BrainLayersScreenState extends ConsumerState<BrainLayersScreen> {
             : ListView(
                 padding: const EdgeInsets.only(bottom: 32),
                 children: [
+                  // v0.4.64：只显示当前角色一行；点击打开可搜索的虚拟列表弹层。
+                  // 以前把所有卡摊成 chips，3000+ 张会直接卡死。
                   if (_cards.length > 1)
                     Padding(
                       padding: const EdgeInsets.fromLTRB(16, 12, 16, 4),
-                      child: Wrap(
-                        spacing: 8,
-                        runSpacing: 8,
-                        children: [
-                          for (final item in _cards)
-                            ChoiceChip(
-                              label: Text(item.name),
-                              selected: item.id == _selectedId,
-                              onSelected: (_) {
-                                setState(() => _selectedId = item.id);
-                                _loadLayer(item.id);
-                              },
-                            ),
-                        ],
+                      child: ListTile(
+                        contentPadding: const EdgeInsets.symmetric(
+                          horizontal: 12,
+                        ),
+                        shape: RoundedRectangleBorder(borderRadius: s.rCard),
+                        tileColor: s.c.high,
+                        leading: CircleAvatar(
+                          child: Text(
+                            (_selectedCard?.emoji ?? '🤖').trim().isEmpty
+                                ? '🤖'
+                                : _selectedCard!.emoji,
+                          ),
+                        ),
+                        title: Text(
+                          displayNameOf(_selectedCard!),
+                          maxLines: 1,
+                          overflow: TextOverflow.ellipsis,
+                        ),
+                        subtitle: Text('共 ${_cards.length} 张角色卡 · 点击切换'),
+                        trailing: const Icon(Icons.unfold_more),
+                        onTap: _pickCard,
                       ),
                     ),
                   _sectionTitle('角色 · 我是谁', theme),
@@ -417,12 +447,12 @@ class _BrainLayersScreenState extends ConsumerState<BrainLayersScreen> {
   }
 
   Widget _sectionTitle(String text, ThemeData theme) => Padding(
-        padding: const EdgeInsets.fromLTRB(16, 20, 16, 6),
-        child: Text(
-          text,
-          style: theme.textTheme.titleSmall?.copyWith(fontWeight: FontWeight.w600),
-        ),
-      );
+    padding: const EdgeInsets.fromLTRB(16, 20, 16, 6),
+    child: Text(
+      text,
+      style: theme.textTheme.titleSmall?.copyWith(fontWeight: FontWeight.w600),
+    ),
+  );
 
   IconData _iconOf(String kind) {
     switch (kind) {
