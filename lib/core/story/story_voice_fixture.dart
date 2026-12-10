@@ -1,7 +1,8 @@
 /// Keepsake（留声）— 文游插件：内置小齿评测夹具（5 情境 × 3 候选首句）。
 ///
 /// 数据与 DSH `dsh-story` 仓库的 `docs/wenyou/voice-cases.json` **逐字一致**
-/// （只做 Dart 常量内嵌：App 不读文件、不加 asset，UI 里点「跑小齿评测」即可判定）。
+/// （只做 Dart 常量内嵌：App 不读文件、不加 asset。v0.4.63 起只给
+/// `test/story_voice_test.dart` 做回归，不再有用户可见的「小齿评测」入口。）
 ///
 /// 口径见 `docs/story-plugin-2026-12-10.md` 与 `story_work/wenyou/DESIGN-wenyou-plugin.md` §5：
 /// 词表外公共术语 → dead；与既有信念 `contradicts` 短语矛盾 → dead；

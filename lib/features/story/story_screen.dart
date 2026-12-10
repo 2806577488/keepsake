@@ -9,8 +9,10 @@
 ///   2. 演员卡：绑定一张普通角色卡（= 记忆隔离域，只读）；
 ///   3. 信念 B：新增 / 修正（`supersededBy` 链，旧行不删）；
 ///   4. 词汇 V：新增 / 批准（`model_proposed` 必须批准后才可注入）；
-///   5. 声音检查：对一份草稿给出 4 类确定性观测（词表外 / 自引 / 比喻保留 / 小齿判定）；
-///   6. 小齿评测：内置 5 情境 × 3 候选首句，显示 pass rate 与每情境判定明细。
+///   5. 声音检查：对一份草稿给出 4 类确定性观测（词表外 / 自引 / 比喻保留 / 小齿判定）。
+///
+/// v0.4.63：内置夹具的「小齿评测」入口已从用户界面移除（它测的是判定器与夹具的
+/// 一致性，不是用户的角色），只保留在 `test/story_voice_test.dart` 做回归。
 library;
 
 import 'package:flutter/material.dart';
@@ -22,7 +24,6 @@ import 'package:keepsake/core/providers.dart';
 import 'package:keepsake/core/story/story_brain_port.dart';
 import 'package:keepsake/core/story/story_store.dart';
 import 'package:keepsake/core/story/story_voice.dart';
-import 'package:keepsake/core/story/story_voice_fixture.dart';
 import 'package:keepsake/core/ui/toast.dart';
 
 /// 文游主页面。
@@ -116,11 +117,9 @@ class _StoryScreenState extends ConsumerState<StoryScreen> {
       cast?.characterId,
     );
     final List<StoryPendingCandidate> pending = <StoryPendingCandidate>[
-      for (final StoryPendingCandidate row
-          in _snap.pendingOf(story?.id ?? ''))
+      for (final StoryPendingCandidate row in _snap.pendingOf(story?.id ?? ''))
         if (cast == null || row.characterId == cast.characterId) row,
     ];
-    final WenyouFixtureReport teeth = builtinWenyouVoiceReport;
 
     return ListView(
       padding: const EdgeInsets.only(bottom: 24),
@@ -298,10 +297,7 @@ class _StoryScreenState extends ConsumerState<StoryScreen> {
           title: '待批准（模型抽取的候选）',
           trailing: pending.isEmpty
               ? null
-              : Text(
-                  '${pending.length} 条',
-                  style: theme.textTheme.bodySmall,
-                ),
+              : Text('${pending.length} 条', style: theme.textTheme.bodySmall),
           child: pending.isEmpty
               ? const Text('暂无候选。开启「自动抽取候选」后，叙事态每 N 轮会抽一次；候选必须你批准才会参与注入。')
               : Column(
@@ -312,7 +308,9 @@ class _StoryScreenState extends ConsumerState<StoryScreen> {
                         dense: true,
                         contentPadding: EdgeInsets.zero,
                         title: Text(
-                          item.isBelief ? '信念：${item.statement}' : '词：${item.term}',
+                          item.isBelief
+                              ? '信念：${item.statement}'
+                              : '词：${item.term}',
                         ),
                         subtitle: Text(
                           item.isBelief
@@ -374,30 +372,6 @@ class _StoryScreenState extends ConsumerState<StoryScreen> {
                   ),
                 ),
               if (_check != null) _DraftCheckView(check: _check!, theme: theme),
-            ],
-          ),
-        ),
-        _Section(
-          title: '小齿评测',
-          trailing: TextButton(
-            onPressed: () => showWenyouTeethDialog(context, teeth),
-            child: const Text('全部情境明细'),
-          ),
-          child: Column(
-            crossAxisAlignment: CrossAxisAlignment.start,
-            children: <Widget>[
-              Text(
-                '通过 ${teeth.passRateText} · 判定一致 ${teeth.matched}/${teeth.candidates}'
-                '${teeth.pass ? ' · 整体通过' : ' · 整体未通过'}',
-                style: theme.textTheme.bodyMedium,
-              ),
-              const SizedBox(height: 4),
-              for (final WenyouScenarioReport row in teeth.rows)
-                Text(
-                  '${row.mismatches == 0 ? '✓' : '✗'} ${row.title}：'
-                  'alive ${row.aliveCount} · 不一致 ${row.mismatches}',
-                  style: theme.textTheme.bodySmall,
-                ),
             ],
           ),
         ),
@@ -581,7 +555,9 @@ class _StoryScreenState extends ConsumerState<StoryScreen> {
             onPressed: () => Navigator.of(dialogContext).pop(true),
             child: Text(
               '删除',
-              style: TextStyle(color: Theme.of(dialogContext).colorScheme.error),
+              style: TextStyle(
+                color: Theme.of(dialogContext).colorScheme.error,
+              ),
             ),
           ),
         ],
@@ -608,8 +584,7 @@ class _StoryScreenState extends ConsumerState<StoryScreen> {
         children: <Widget>[
           for (final CharacterSummary summary in _cards)
             SimpleDialogOption(
-              onPressed: () =>
-                  Navigator.of(dialogContext).pop(summary.card.id),
+              onPressed: () => Navigator.of(dialogContext).pop(summary.card.id),
               child: ListTile(
                 dense: true,
                 contentPadding: EdgeInsets.zero,
@@ -692,9 +667,7 @@ class _StoryScreenState extends ConsumerState<StoryScreen> {
       text: initial?.topic ?? '',
     );
     final TextEditingController confidence = TextEditingController(
-      text: initial == null
-          ? '0.7'
-          : initial.confidence.toStringAsFixed(2),
+      text: initial == null ? '0.7' : initial.confidence.toStringAsFixed(2),
     );
     bool narrative = initial?.narrative ?? true;
     final _BeliefFormResult? result = await showDialog<_BeliefFormResult>(
@@ -744,9 +717,8 @@ class _StoryScreenState extends ConsumerState<StoryScreen> {
                         contentPadding: EdgeInsets.zero,
                         title: const Text('叙事态信念（work 态不注入）'),
                         value: narrative,
-                        onChanged: (bool? value) => setDialogState(
-                          () => narrative = value ?? false,
-                        ),
+                        onChanged: (bool? value) =>
+                            setDialogState(() => narrative = value ?? false),
                       ),
                     ],
                   ),
@@ -819,7 +791,9 @@ class _StoryScreenState extends ConsumerState<StoryScreen> {
                       const SizedBox(height: 8),
                       TextField(
                         controller: definition,
-                        decoration: const InputDecoration(labelText: '她的解释（可空）'),
+                        decoration: const InputDecoration(
+                          labelText: '她的解释（可空）',
+                        ),
                       ),
                       const SizedBox(height: 8),
                       DropdownButtonFormField<String>(
@@ -832,9 +806,8 @@ class _StoryScreenState extends ConsumerState<StoryScreen> {
                               child: Text(WenyouVocabulary.originName(value)),
                             ),
                         ],
-                        onChanged: (String? value) => setDialogState(
-                          () => origin = value ?? 'user_said',
-                        ),
+                        onChanged: (String? value) =>
+                            setDialogState(() => origin = value ?? 'user_said'),
                       ),
                       CheckboxListTile(
                         contentPadding: EdgeInsets.zero,
@@ -919,8 +892,9 @@ class _StoryScreenState extends ConsumerState<StoryScreen> {
     }
     if (mounted) setState(() => _checking = true);
     final List<String> approved = <String>[
-      for (final WenyouVocabulary entry
-          in _snap.approvedVocabularyOf(cast.characterId))
+      for (final WenyouVocabulary entry in _snap.approvedVocabularyOf(
+        cast.characterId,
+      ))
         entry.term,
     ];
     final List<String> publicTerms = _keyTerms.text
@@ -1062,7 +1036,10 @@ class _DisabledHint extends StatelessWidget {
               color: theme.colorScheme.outline,
             ),
             const SizedBox(height: 12),
-            const Text('文游模式当前关闭', style: TextStyle(fontWeight: FontWeight.w600)),
+            const Text(
+              '文游模式当前关闭',
+              style: TextStyle(fontWeight: FontWeight.w600),
+            ),
             const SizedBox(height: 4),
             Text(
               '关闭时零副作用：不建文件、不读大脑。请回设置页打开「文游模式」。',
@@ -1114,106 +1091,6 @@ class _Section extends StatelessWidget {
             ],
           ),
         ),
-      ),
-    );
-  }
-}
-
-/// 小齿评测结果弹窗（设置页与文游页共用）。
-Future<void> showWenyouTeethDialog(
-  BuildContext context,
-  WenyouFixtureReport report,
-) {
-  return showDialog<void>(
-    context: context,
-    builder: (BuildContext dialogContext) {
-      final ThemeData theme = Theme.of(dialogContext);
-      return AlertDialog(
-        title: const Text('小齿评测结果'),
-        content: SizedBox(
-          width: 460,
-          height: 320,
-          child: Column(
-            crossAxisAlignment: CrossAxisAlignment.start,
-            children: <Widget>[
-              Text(
-                '通过 ${report.passRateText} · 判定一致 '
-                '${report.matched}/${report.candidates} · '
-                '阈值：每情境 ≥ ${report.thresholds.minAlivePerScenario} 条 alive、'
-                '自引重叠 ≥ ${report.thresholds.selfQuoteOverlap}',
-                style: theme.textTheme.bodySmall,
-              ),
-              const SizedBox(height: 8),
-              Expanded(
-                child: ListView(
-                  children: <Widget>[
-                    for (final WenyouScenarioReport row in report.rows)
-                      _TeethScenarioRow(row: row),
-                  ],
-                ),
-              ),
-            ],
-          ),
-        ),
-        actions: <Widget>[
-          TextButton(
-            onPressed: () => Navigator.of(dialogContext).pop(),
-            child: const Text('关闭'),
-          ),
-        ],
-      );
-    },
-  );
-}
-
-class _TeethScenarioRow extends StatelessWidget {
-  const _TeethScenarioRow({required this.row});
-
-  final WenyouScenarioReport row;
-
-  @override
-  Widget build(BuildContext context) {
-    final ThemeData theme = Theme.of(context);
-    final bool passed = row.mismatches == 0 && row.aliveCount >= 2;
-    return Padding(
-      padding: const EdgeInsets.symmetric(vertical: 6),
-      child: Column(
-        crossAxisAlignment: CrossAxisAlignment.start,
-        children: <Widget>[
-          Row(
-            children: <Widget>[
-              Icon(
-                passed ? Icons.check_circle_outline : Icons.cancel_outlined,
-                size: 16,
-                color: passed
-                    ? theme.colorScheme.primary
-                    : theme.colorScheme.error,
-              ),
-              const SizedBox(width: 6),
-              Expanded(
-                child: Text(
-                  '${row.title}（${row.id}）',
-                  style: theme.textTheme.bodyMedium?.copyWith(
-                    fontWeight: FontWeight.w600,
-                  ),
-                ),
-              ),
-              Text(
-                'alive ${row.aliveCount} · 不一致 ${row.mismatches}',
-                style: theme.textTheme.bodySmall,
-              ),
-            ],
-          ),
-          for (final WenyouScenarioJudgement item in row.judgements)
-            Padding(
-              padding: const EdgeInsets.only(left: 22, top: 2),
-              child: Text(
-                '${item.matched ? '✓' : '✗'} 期望 ${item.candidate.expect} · '
-                '判定 ${item.verdict.label} · ${item.verdict.reason}',
-                style: theme.textTheme.bodySmall,
-              ),
-            ),
-        ],
       ),
     );
   }

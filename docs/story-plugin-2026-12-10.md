@@ -15,7 +15,7 @@
 | 信念 B（"她以为"，可错，带 confidence + anchor） | ❌ | ✅ 拥有（独立存储） |
 | 词汇 V（角色自己的说法，可批准） | ❌ | ✅ 拥有（独立存储） |
 | felt / 观测事件 | ❌ | ✅ 拥有（独立存储） |
-| 声音检查 / 小齿评测 | ❌ | ✅ 确定性检查（不调模型） |
+| 声音检查（含小齿判定） | ❌ | ✅ 确定性检查（不调模型） |
 
 硬边界（逐条满足）：
 
@@ -38,7 +38,7 @@ lib/core/story/story_voice.dart            # voice.js 的纯 Dart 移植（纯�
 lib/core/story/story_voice_fixture.dart    # 内置小齿夹具（5 情境 × 3 候选首句，逐字同上游）
 lib/core/story/story_store.dart            # 独立 JSON 存储 + Riverpod provider（开关随 Settings 重建）
 lib/core/story/story_brain_port.dart       # 只读 brain 窄接口（BrainStore 实现）
-lib/features/story/story_screen.dart       # 文游主页面（剧情/演员卡/信念/词汇/声音检查/小齿评测）
+lib/features/story/story_screen.dart       # 文游主页面（剧情/演员卡/信念/词汇/声音检查）
 lib/features/story/story_settings_tile.dart# 设置页「文游（可选）」一行：开关 + 打开 + 跑评测
 test/story_voice_test.dart                 # 23 条：校验 / supersede 链 / 4 类观测 / 小齿 5×3
 test/story_store_test.dart                 # 10 条：CRUD / 关闭零副作用 / 不碰 brain / 只读端口
@@ -84,15 +84,18 @@ docs/story-plugin-2026-12-10.md            # 本文件
 - 只观测不拦截（不硬改文本）；命中 ①/② 时写文游自己的 `wy_events`，不写 brain。
 - 不调模型、不发网络请求。
 
-### 3.5 小齿评测（按钮 → pass rate + 每情境判定）
+### 3.5 小齿评测夹具（v0.4.63 起只做回归测试）
 
 - 内置夹具与上游 `docs/wenyou/voice-cases.json` **逐字一致**（5 情境 × 3 候选首句，
   `expect` 只用于校准，判定不读它），内嵌为 Dart 常量（不新增 asset、不改 pubspec）。
-- 设置页入口与文游页都会显示：通过率（`4/5` = 80%）、判定一致数（`15/15`）、
-  每个情境的 alive 数/不一致数、每条候选的 `期望 vs 判定 + 原因`（弹窗）。
+- **v0.4.63 起用户界面不再显示**：设置页/文游页的「跑小齿评测」入口已移除。
+  它测的是判定器与固定夹具的一致性，不是用户的角色；对用户没有意义。
+- 仍保留在 `test/story_voice_test.dart` 做回归：15/15 判定一致、每条 `期望 vs 判定`。
 - 判定口径：词表外公共术语 → dead；与既有信念 `contradicts` 短语矛盾 → dead；
   与旧回复 n-gram 重叠 ≥ 0.6 → fake_alive；否则 alive。
-- 当前结果：**4/5 情境通过、15/15 判定一致、整体通过**（与上游参考实现一致）。
+- 注意：第 5 个情景「卡住的齿轮」是**反面情景**（期望 0 条 alive），旧 UI 仍按
+  「每情景 ≥2 alive」判它失败，所以显示 4/5；这是旧 UI 口径的缺陷，回归测试以
+  「15/15 一致」为准。
 
 ## 4. 开关语义（`Settings.storyModeEnabled`）
 
@@ -149,8 +152,8 @@ $flutter = 'C:\tools\flutter\bin\flutter.bat'
   懒加载与重开读回、剧情 CRUD、演员卡绑定/更换/解绑、信念 supersede 链与角色隔离、
   词汇新增/批准/去重/非法拒绝、objects/felt/events、清空数据后 brain 行数+hash 不变、
   存储文件不含 brain 表名、只读端口按角色隔离且不写 brain。
-- `story_ui_test.dart`（2 条 widget 冒烟）：设置行显示内置 pass rate（80% / 15/15）；
-  点「跑小齿评测」弹出结果弹窗并显示每情境判定；点开关会写 `Settings.storyModeEnabled`。
+- `story_ui_test.dart`（2 条 widget 冒烟）：设置页不再出现「跑小齿评测」入口；
+  点开关会写 `Settings.storyModeEnabled`。
 
 ## 7. 未做 / 待定（明确边界）
 

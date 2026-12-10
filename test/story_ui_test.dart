@@ -3,12 +3,11 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:keepsake/core/providers.dart';
 import 'package:keepsake/core/settings.dart';
-import 'package:keepsake/core/story/story_voice_fixture.dart';
 import 'package:keepsake/features/story/story_settings_tile.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
-/// 文游 UI 冒烟：设置行能显示 pass rate、点「跑小齿评测」能弹出每情境判定、
-/// 点开关会写 `Settings.storyModeEnabled`（开关语义由 store 单测覆盖）。
+/// 文游 UI 冒烟：点开关会写 `Settings.storyModeEnabled`（开关语义由 store 单测覆盖）。
+/// v0.4.63：内置小齿评测入口已从 UI 移除，夹具回归在 `story_voice_test.dart`。
 void main() {
   Future<SettingsStore> loadSettings() async {
     SharedPreferences.setMockInitialValues(<String, Object>{});
@@ -19,37 +18,17 @@ void main() {
   Widget app(SettingsStore store) => ProviderScope(
     overrides: [settingsStoreProvider.overrideWithValue(store)],
     child: const MaterialApp(
-      home: Scaffold(
-        body: SingleChildScrollView(child: StorySettingsTile()),
-      ),
+      home: Scaffold(body: SingleChildScrollView(child: StorySettingsTile())),
     ),
   );
 
-  testWidgets('设置行显示内置小齿 pass rate，点开能看到每情境判定', (
-    WidgetTester tester,
-  ) async {
+  testWidgets('设置页不再出现小齿评测入口', (WidgetTester tester) async {
     final SettingsStore store = await loadSettings();
     await tester.pumpWidget(app(store));
     await tester.pumpAndSettle();
-
-    // 内置夹具：4/5 通过、15/15 判定一致（与 voice 单测一致）。
-    expect(builtinWenyouVoiceReport.passRateText, '80%（4/5 情景）');
+    expect(find.text('跑小齿评测'), findsNothing);
+    expect(find.textContaining('小齿评测'), findsNothing);
     expect(find.text('文游模式'), findsOneWidget);
-    expect(find.textContaining('80%'), findsWidgets);
-    expect(find.textContaining('15/15'), findsOneWidget);
-
-    await tester.tap(find.text('跑小齿评测'));
-    await tester.pumpAndSettle();
-
-    expect(find.text('小齿评测结果'), findsOneWidget);
-    expect(find.textContaining('通过 80%'), findsOneWidget);
-    // 弹窗里能看到逐情境判定（首屏至少渲染第一个情境；其余可滚动）。
-    expect(find.textContaining('山坡上的石头'), findsWidgets);
-    expect(find.textContaining('期望 alive'), findsWidgets);
-
-    await tester.tap(find.text('关闭'));
-    await tester.pumpAndSettle();
-    expect(find.text('小齿评测结果'), findsNothing);
   });
 
   testWidgets('点开关写入 Settings.storyModeEnabled', (WidgetTester tester) async {

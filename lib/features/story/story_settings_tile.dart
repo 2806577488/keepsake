@@ -16,12 +16,10 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import 'package:keepsake/core/settings.dart';
 import 'package:keepsake/core/story/story_extract_trigger.dart';
-import 'package:keepsake/core/story/story_voice.dart';
-import 'package:keepsake/core/story/story_voice_fixture.dart';
 
 import 'story_screen.dart';
 
-/// 设置页「文游（可选）」一行的入口（开关 + 打开文游 + 小齿评测）。
+/// 设置页「文游（可选）」一行的入口（开关 + 打开文游）。
 class StorySettingsTile extends ConsumerWidget {
   const StorySettingsTile({super.key});
 
@@ -29,9 +27,6 @@ class StorySettingsTile extends ConsumerWidget {
   Widget build(BuildContext context, WidgetRef ref) {
     final Settings settings = ref.watch(settingsProvider);
     final bool enabled = settings.storyModeEnabled;
-    final WenyouFixtureReport report = builtinWenyouVoiceReport;
-    final String teethSummary =
-        '${report.passRateText} · 判定一致 ${report.matched}/${report.candidates}';
 
     return Column(
       mainAxisSize: MainAxisSize.min,
@@ -64,13 +59,7 @@ class StorySettingsTile extends ConsumerWidget {
                 )
               : null,
         ),
-        ListTile(
-          leading: const Icon(Icons.science_outlined),
-          title: const Text('跑小齿评测'),
-          subtitle: Text('内置夹具：$teethSummary'),
-          trailing: const Icon(Icons.chevron_right),
-          onTap: () => showWenyouTeethDialog(context, report),
-        ),
+
         ListTile(
           leading: const Icon(Icons.auto_awesome_outlined),
           title: const Text('自动抽取候选'),
