@@ -34,9 +34,9 @@ android {
     }
     namespace = "app.keepsake.keepsake"
     compileSdk = flutter.compileSdkVersion
-    // v0.4.68：不写 ndkVersion。项目没有 externalNativeBuild/CMake，
-    // 声明它反而让 CI 每次下载 android-ndk-r28c + CMake（约 20s/包）。
-    // 如果后续引入需要 NDK 的插件，再按插件要求显式指定版本。
+    // 0.4.68 实测：删掉这行后 CI 仍然下载 android-ndk-r28c（Flutter/插件会拉起），
+    // 所以恢复声明，改由构建库缓存 NDK/CMake 目录，避免每次重下。
+    ndkVersion = flutter.ndkVersion
 
     compileOptions {
         sourceCompatibility = JavaVersion.VERSION_17
