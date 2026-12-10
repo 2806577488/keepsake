@@ -25,6 +25,7 @@ import 'package:keepsake/core/story/story_brain_port.dart';
 import 'package:keepsake/core/story/story_store.dart';
 import 'package:keepsake/core/story/story_voice.dart';
 import 'package:keepsake/core/ui/toast.dart';
+import 'package:keepsake/features/settings/character_picker_sheet.dart';
 
 /// 文游主页面。
 class StoryScreen extends ConsumerStatefulWidget {
@@ -577,27 +578,18 @@ class _StoryScreenState extends ConsumerState<StoryScreen> {
   // --- 演员卡 -------------------------------------------------------------
 
   Future<void> _bindCast(StoryDoc story) async {
-    final String? characterId = await showDialog<String>(
-      context: context,
-      builder: (BuildContext dialogContext) => SimpleDialog(
-        title: const Text('选择演员卡（普通角色卡 = 隔离域）'),
-        children: <Widget>[
-          for (final CharacterSummary summary in _cards)
-            SimpleDialogOption(
-              onPressed: () => Navigator.of(dialogContext).pop(summary.card.id),
-              child: ListTile(
-                dense: true,
-                contentPadding: EdgeInsets.zero,
-                title: Text(summary.title),
-                subtitle: Text('characterId: ${summary.card.id}'),
-              ),
-            ),
-          if (_cards.isEmpty) const Text('没有可用角色卡'),
-        ],
-      ),
+    if (_cards.isEmpty) {
+      _toast('没有可用角色卡');
+      return;
+    }
+    // v0.4.66：不再把所有卡塞进 SimpleDialog（3000+ 会卡）；走可搜索虚拟列表。
+    final CharacterRow? selected = await showCharacterPicker(
+      context,
+      cards: <CharacterRow>[for (final summary in _cards) summary.card],
+      selectedId: _snap.castOf(story.id)?.characterId,
     );
-    if (characterId == null) return;
-    await _store?.bindCast(storyId: story.id, characterId: characterId);
+    if (selected == null) return;
+    await _store?.bindCast(storyId: story.id, characterId: selected.id);
     await _reload();
   }
 

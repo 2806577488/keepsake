@@ -1174,7 +1174,6 @@ class _ChatScreenState extends ConsumerState<ChatScreen> {
         ShareParams(
           files: <XFile>[XFile(result.path, mimeType: 'application/zip')],
           subject: result.fileName,
-          text: result.fileName,
         ),
       );
       _toast('已导出 ${result.sessions} 个会话');

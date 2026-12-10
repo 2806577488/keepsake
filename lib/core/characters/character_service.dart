@@ -530,6 +530,43 @@ class CharacterService {
     return created.length;
   }
 
+  /// 导入模式 `per`：**每个会话一张卡**，按会话标题命名并绑定。
+  ///
+  /// v0.4.66：之前导入的 `per` 分支循环调 `ensureForSession(id)` 不传名字，
+  /// 结果全部绑到同一张「未命名角色」——和 UI 的「每个会话独立一张卡」相反。
+  /// 这里一次读全量会话/卡名，逐条建卡；同名用「名字 2」去重。
+  Future<int> assignPerSessionCards(List<String> sessionIds) async {
+    if (sessionIds.isEmpty) return 0;
+    final sessions = await db.allSessions();
+    final byId = <String, Session>{
+      for (final session in sessions) session.id: session,
+    };
+    final usedNames = <String>{
+      for (final card in await db.allCharacters()) card.name.trim(),
+    };
+    var created = 0;
+    for (final id in sessionIds) {
+      final session = byId[id];
+      if (session == null) continue;
+      final existingId = (session.characterId ?? '').trim();
+      if (existingId.isNotEmpty && await db.characterById(existingId) != null) {
+        continue;
+      }
+      final base = characterNameFor(session.title);
+      final name = _uniqueCharacterName(base, usedNames);
+      usedNames.add(name);
+      final card = await db.createCharacter(
+        name: name,
+        prompt: defaultCharacterPrompt(name),
+        emoji: kDefaultCharacterEmoji,
+        source: kCharacterSourceImport,
+      );
+      await db.setSessionCharacter(id, card.id);
+      created += 1;
+    }
+    return created;
+  }
+
   /// 全局重跑一次聚类：把**所有还没绑角色**的老会话按话题补卡。
   Future<int> backfillUnboundSessions({
     double threshold = kClusterThreshold,

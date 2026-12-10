@@ -1,6 +1,7 @@
 package app.keepsake.keepsake
 
 import android.app.Activity
+import android.app.NotificationManager
 import android.content.ActivityNotFoundException
 import android.content.ClipData
 import android.content.ClipboardManager
@@ -150,6 +151,8 @@ class MainActivity : FlutterActivity() {
     /** 冷启动就带着文件来（「用其他应用打开」→ Keepsake）。 */
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        // v0.4.66：更新后的「点此回到 App」通知；App 已经被闹钟/PendingIntent 拉起时清掉。
+        getSystemService(NotificationManager::class.java)?.cancel(1001)
         if (intent?.getBooleanExtra(extraUpdateReopen, false) == true) {
             // 装完由系统按 PendingIntent 拉起的这一次启动：给一句确认，别让用户
             // 以为 App 自己弹出来了。

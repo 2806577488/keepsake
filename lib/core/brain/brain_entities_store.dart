@@ -50,7 +50,9 @@ bool _mentionBoundaryOk(String text, String name) {
     return false;
   }
   final after = index + name.length;
-  if (ascii.hasMatch(last) && after < text.length && ascii.hasMatch(text[after])) {
+  if (ascii.hasMatch(last) &&
+      after < text.length &&
+      ascii.hasMatch(text[after])) {
     return false;
   }
   return true;
@@ -63,6 +65,19 @@ class BrainEntityStore {
 
   static const _uuid = Uuid();
 
+  /// v0.4.66：按角色缓存实体列表 +「首字 → 实体」索引。
+  ///
+  /// 之前每轮 `resolveMentions` 都全表扫一遍；实体被导入污染到上千条后，
+  /// 每轮聊天都要做几千次 `text.contains`。这里缓存索引，按文本里出现的首字取候选。
+  final Map<String, List<EntityRow>> _listCache = <String, List<EntityRow>>{};
+  final Map<String, Map<String, List<EntityRow>>> _mentionIndex =
+      <String, Map<String, List<EntityRow>>>{};
+
+  void _invalidate(String characterId) {
+    _listCache.remove(characterId);
+    _mentionIndex.remove(characterId);
+  }
+
   // -------------------------------------------------------------------------
   // 读
   // -------------------------------------------------------------------------
@@ -72,14 +87,36 @@ class BrainEntityStore {
   Future<List<EntityRow>> listForCharacter(
     String characterId, {
     int? limit,
-  }) {
+  }) async {
+    if (limit == null) {
+      final cached = _listCache[characterId];
+      if (cached != null) return cached;
+    }
     final query = _db.select(_db.entities)
       ..where((t) => t.characterId.equals(characterId))
       ..orderBy(<OrderClauseGenerator<$EntitiesTable>>[
         (t) => OrderingTerm.desc(t.updatedAt),
       ]);
     if (limit != null) query.limit(limit);
-    return query.get();
+    final rows = await query.get();
+    if (limit == null) _listCache[characterId] = rows;
+    return rows;
+  }
+
+  Future<Map<String, List<EntityRow>>> _indexFor(String characterId) async {
+    final cached = _mentionIndex[characterId];
+    if (cached != null) return cached;
+    final index = <String, List<EntityRow>>{};
+    for (final row in await listForCharacter(characterId)) {
+      final names = <String>[row.name, ..._decodeAliases(row.aliasesJson)];
+      for (final name in names) {
+        if (name.length < 2 || !isAcceptableName(name)) continue;
+        final key = String.fromCharCode(name.runes.first);
+        index.putIfAbsent(key, () => <EntityRow>[]).add(row);
+      }
+    }
+    _mentionIndex[characterId] = index;
+    return index;
   }
 
   Future<EntityRow?> findByName(String characterId, String name) async {
@@ -107,22 +144,29 @@ class BrainEntityStore {
     if (text.trim().isEmpty) return const <EntityRow>[];
     final scopedSession = (sessionId ?? '').trim();
     final hits = <({EntityRow entity, int length})>[];
-    for (final row in await listForCharacter(characterId)) {
-      // v2.3.3：匿名病例只在**它自己的会话**里可见。跨会话即使说了同样的症状，
-      // 也不能把上一场对话的病例当成"这个人"（设计上不做跨会话病例匹配）。
-      if (row.kind == 'case' &&
-          scopedSession.isNotEmpty &&
-          (row.sessionId ?? '').trim() != scopedSession) {
-        continue;
-      }
-      final names = <String>[
-        row.name,
-        ..._decodeAliases(row.aliasesJson),
-      ].where((name) => name.length >= 2 && isAcceptableName(name));
-      for (final name in names) {
-        if (_mentionBoundaryOk(text, name)) {
-          hits.add((entity: row, length: name.length));
-          break;
+    final index = await _indexFor(characterId);
+    final seen = <String>{};
+    for (final rune in text.runes) {
+      final List<EntityRow>? candidates = index[String.fromCharCode(rune)];
+      if (candidates == null) continue;
+      for (final row in candidates) {
+        if (!seen.add(row.id)) continue;
+        // v2.3.3：匿名病例只在**它自己的会话**里可见。跨会话即使说了同样的症状，
+        // 也不能把上一场对话的病例当成"这个人"（设计上不做跨会话病例匹配）。
+        if (row.kind == 'case' &&
+            scopedSession.isNotEmpty &&
+            (row.sessionId ?? '').trim() != scopedSession) {
+          continue;
+        }
+        final names = <String>[
+          row.name,
+          ..._decodeAliases(row.aliasesJson),
+        ].where((name) => name.length >= 2 && isAcceptableName(name));
+        for (final name in names) {
+          if (_mentionBoundaryOk(text, name)) {
+            hits.add((entity: row, length: name.length));
+            break;
+          }
         }
       }
     }
@@ -138,21 +182,22 @@ class BrainEntityStore {
   }) async {
     if (activeIds.isEmpty) return const <EntityRelatedView>[];
     final active = activeIds.toSet().toList(growable: false);
-    final mine = await (_db.select(_db.entityTurns)
-          ..where(
-            (t) => t.characterId.equals(characterId) & t.entityId.isIn(active),
-          ))
-        .get();
+    final mine =
+        await (_db.select(_db.entityTurns)..where(
+              (t) =>
+                  t.characterId.equals(characterId) & t.entityId.isIn(active),
+            ))
+            .get();
     final messageIds = mine.map((row) => row.messageId).toSet().toList();
     if (messageIds.isEmpty) return const <EntityRelatedView>[];
-    final others = await (_db.select(_db.entityTurns)
-          ..where(
-            (t) =>
-                t.characterId.equals(characterId) &
-                t.messageId.isIn(messageIds) &
-                t.entityId.isNotIn(active),
-          ))
-        .get();
+    final others =
+        await (_db.select(_db.entityTurns)..where(
+              (t) =>
+                  t.characterId.equals(characterId) &
+                  t.messageId.isIn(messageIds) &
+                  t.entityId.isNotIn(active),
+            ))
+            .get();
     final counts = <String, int>{};
     for (final row in others) {
       counts[row.entityId] = (counts[row.entityId] ?? 0) + 1;
@@ -161,9 +206,9 @@ class BrainEntityStore {
       ..sort((left, right) => right.value.compareTo(left.value));
     final result = <EntityRelatedView>[];
     for (final entry in sorted.take(limit)) {
-      final entity = await (_db.select(_db.entities)
-            ..where((t) => t.id.equals(entry.key)))
-          .getSingleOrNull();
+      final entity = await (_db.select(
+        _db.entities,
+      )..where((t) => t.id.equals(entry.key))).getSingleOrNull();
       if (entity == null) continue;
       result.add(
         EntityRelatedView(name: entity.name, reason: '和当前对象在同一段对话里出现过'),
@@ -178,24 +223,26 @@ class BrainEntityStore {
     int factLimit = 6,
     int turnLimit = 3,
   }) async {
-    final entity = await (_db.select(_db.entities)
-          ..where((t) => t.id.equals(entityId)))
-        .getSingleOrNull();
+    final entity = await (_db.select(
+      _db.entities,
+    )..where((t) => t.id.equals(entityId))).getSingleOrNull();
     if (entity == null || entity.characterId != characterId) return null;
-    final facts = await (_db.select(_db.entityFacts)
-          ..where((t) => t.entityId.equals(entityId))
-          ..orderBy(<OrderClauseGenerator<$EntityFactsTable>>[
-            (t) => OrderingTerm.desc(t.createdAt),
-          ])
-          ..limit(factLimit))
-        .get();
-    final turns = await (_db.select(_db.entityTurns)
-          ..where((t) => t.entityId.equals(entityId))
-          ..orderBy(<OrderClauseGenerator<$EntityTurnsTable>>[
-            (t) => OrderingTerm.desc(t.at),
-          ])
-          ..limit(turnLimit))
-        .get();
+    final facts =
+        await (_db.select(_db.entityFacts)
+              ..where((t) => t.entityId.equals(entityId))
+              ..orderBy(<OrderClauseGenerator<$EntityFactsTable>>[
+                (t) => OrderingTerm.desc(t.createdAt),
+              ])
+              ..limit(factLimit))
+            .get();
+    final turns =
+        await (_db.select(_db.entityTurns)
+              ..where((t) => t.entityId.equals(entityId))
+              ..orderBy(<OrderClauseGenerator<$EntityTurnsTable>>[
+                (t) => OrderingTerm.desc(t.at),
+              ])
+              ..limit(turnLimit))
+            .get();
     return EntityProfileView(
       name: entity.name,
       kind: entity.kind,
@@ -228,8 +275,12 @@ class BrainEntityStore {
     final existing = await findByName(characterId, clean);
     final now = DateTime.now();
     if (existing != null) {
-      await (_db.update(_db.entities)..where((t) => t.id.equals(existing.id)))
-          .write(EntitiesCompanion(updatedAt: Value(now), lastSeenAt: Value(now)));
+      await (_db.update(
+        _db.entities,
+      )..where((t) => t.id.equals(existing.id))).write(
+        EntitiesCompanion(updatedAt: Value(now), lastSeenAt: Value(now)),
+      );
+      _invalidate(characterId);
       return existing;
     }
     final row = EntityRow(
@@ -243,6 +294,7 @@ class BrainEntityStore {
       lastSeenAt: now,
     );
     await _db.into(_db.entities).insert(row);
+    _invalidate(characterId);
     return row;
   }
 
@@ -279,7 +331,11 @@ class BrainEntityStore {
     String sessionId, {
     Duration ttl = const Duration(minutes: 30),
   }) async {
-    for (final entity in await focusEntities(characterId, sessionId, ttl: ttl)) {
+    for (final entity in await focusEntities(
+      characterId,
+      sessionId,
+      ttl: ttl,
+    )) {
       if (entity.kind == 'case') return entity;
     }
     return null;
@@ -307,6 +363,7 @@ class BrainEntityStore {
       lastSeenAt: now,
     );
     await _db.into(_db.entities).insert(row);
+    _invalidate(characterId);
     // 建出来就记为「眼下在说谁」：下一轮「他/这个」才能接回本病例。
     await rememberFocus(characterId, key, <String>[row.id]);
     return row;
@@ -331,13 +388,12 @@ class BrainEntityStore {
     }
     if (!switched) {
       final now = DateTime.now();
-      await (_db.update(_db.entities)..where((t) => t.id.equals(existing.id)))
-          .write(
-        EntitiesCompanion(
-          updatedAt: Value(now),
-          lastSeenAt: Value(now),
-        ),
+      await (_db.update(
+        _db.entities,
+      )..where((t) => t.id.equals(existing.id))).write(
+        EntitiesCompanion(updatedAt: Value(now), lastSeenAt: Value(now)),
       );
+      _invalidate(characterId);
       return existing;
     }
     return _createCase(
@@ -363,25 +419,27 @@ class BrainEntityStore {
     if (caseId == entityId) return 0;
     var moved = 0;
     await _db.transaction(() async {
-      final caseEntity = await (_db.select(_db.entities)
-            ..where((t) => t.id.equals(caseId)))
-          .getSingleOrNull();
+      final caseEntity = await (_db.select(
+        _db.entities,
+      )..where((t) => t.id.equals(caseId))).getSingleOrNull();
       if (caseEntity == null ||
           caseEntity.characterId != characterId ||
           caseEntity.kind != 'case') {
         return;
       }
-      final target = await (_db.select(_db.entities)
-            ..where((t) => t.id.equals(entityId)))
-          .getSingleOrNull();
+      final target = await (_db.select(
+        _db.entities,
+      )..where((t) => t.id.equals(entityId))).getSingleOrNull();
       if (target == null || target.characterId != characterId) return;
 
       // 轮次：先搬到目标（重复的自然忽略），再删病例的。
-      final turns = await (_db.select(_db.entityTurns)
-            ..where((t) => t.entityId.equals(caseId)))
-          .get();
+      final turns = await (_db.select(
+        _db.entityTurns,
+      )..where((t) => t.entityId.equals(caseId))).get();
       for (final turn in turns) {
-        await _db.into(_db.entityTurns).insert(
+        await _db
+            .into(_db.entityTurns)
+            .insert(
               EntityTurnRow(
                 characterId: characterId,
                 entityId: entityId,
@@ -393,30 +451,30 @@ class BrainEntityStore {
             );
         moved += 1;
       }
-      await (_db.delete(_db.entityTurns)
-            ..where((t) => t.entityId.equals(caseId)))
-          .go();
+      await (_db.delete(
+        _db.entityTurns,
+      )..where((t) => t.entityId.equals(caseId))).go();
 
       // 要点：同文本去重后改挂到具名实体。
       final targetTexts = <String>{
-        for (final row in await (_db.select(_db.entityFacts)
-              ..where((t) => t.entityId.equals(entityId)))
-            .get())
+        for (final row in await (_db.select(
+          _db.entityFacts,
+        )..where((t) => t.entityId.equals(entityId))).get())
           row.factText,
       };
-      final facts = await (_db.select(_db.entityFacts)
-            ..where((t) => t.entityId.equals(caseId)))
-          .get();
+      final facts = await (_db.select(
+        _db.entityFacts,
+      )..where((t) => t.entityId.equals(caseId))).get();
       for (final fact in facts) {
         if (targetTexts.contains(fact.factText)) {
-          await (_db.delete(_db.entityFacts)
-                ..where((t) => t.id.equals(fact.id)))
-              .go();
+          await (_db.delete(
+            _db.entityFacts,
+          )..where((t) => t.id.equals(fact.id))).go();
           continue;
         }
-        await (_db.update(_db.entityFacts)
-              ..where((t) => t.id.equals(fact.id)))
-            .write(
+        await (_db.update(
+          _db.entityFacts,
+        )..where((t) => t.id.equals(fact.id))).write(
           EntityFactsCompanion(
             entityId: Value(entityId),
             characterId: Value(characterId),
@@ -425,14 +483,15 @@ class BrainEntityStore {
         targetTexts.add(fact.factText);
         moved += 1;
       }
-      await (_db.delete(_db.entityFacts)
-            ..where((t) => t.entityId.equals(caseId)))
-          .go();
+      await (_db.delete(
+        _db.entityFacts,
+      )..where((t) => t.entityId.equals(caseId))).go();
 
       await (_db.delete(_db.entities)..where((t) => t.id.equals(caseId))).go();
       final now = DateTime.now();
-      await (_db.update(_db.entities)..where((t) => t.id.equals(entityId)))
-          .write(
+      await (_db.update(
+        _db.entities,
+      )..where((t) => t.id.equals(entityId))).write(
         EntitiesCompanion(updatedAt: Value(now), lastSeenAt: Value(now)),
       );
       // 知道了名字：焦点改指具名对象（旧病例不再是「当前对象」）。
@@ -441,6 +500,7 @@ class BrainEntityStore {
         await rememberFocus(characterId, caseSessionId, <String>[entityId]);
       }
     });
+    _invalidate(characterId);
     return moved;
   }
 
@@ -450,7 +510,10 @@ class BrainEntityStore {
     required String messageId,
     required DateTime at,
     String snippet = '',
-  }) async {    await _db.into(_db.entityTurns).insert(
+  }) async {
+    await _db
+        .into(_db.entityTurns)
+        .insert(
           EntityTurnRow(
             characterId: characterId,
             entityId: entityId,
@@ -472,12 +535,17 @@ class BrainEntityStore {
   }) async {
     final value = flattenText(text, maxChars: 120);
     if (value.isEmpty) return false;
-    final existing = await (_db.select(_db.entityFacts)
-          ..where((t) => t.entityId.equals(entityId) & t.factText.equals(value))
-          ..limit(1))
-        .getSingleOrNull();
+    final existing =
+        await (_db.select(_db.entityFacts)
+              ..where(
+                (t) => t.entityId.equals(entityId) & t.factText.equals(value),
+              )
+              ..limit(1))
+            .getSingleOrNull();
     if (existing != null) return false;
-    await _db.into(_db.entityFacts).insert(
+    await _db
+        .into(_db.entityFacts)
+        .insert(
           EntityFactRow(
             id: _uuid.v4(),
             characterId: characterId,
@@ -521,8 +589,13 @@ class BrainEntityStore {
     List<String> ids,
   ) async {
     final now = DateTime.now();
-    final clean = ids.where((id) => id.isNotEmpty).take(3).toList(growable: false);
-    await _db.into(_db.brainWmState).insertOnConflictUpdate(
+    final clean = ids
+        .where((id) => id.isNotEmpty)
+        .take(3)
+        .toList(growable: false);
+    await _db
+        .into(_db.brainWmState)
+        .insertOnConflictUpdate(
           BrainWmStateRow(
             characterId: characterId,
             sessionId: sessionId,
@@ -542,10 +615,12 @@ class BrainEntityStore {
   }) async {
     // 非正 TTL 表示"焦点一律不算数"（等价于关闭槽位）。
     if (ttl <= Duration.zero) return const <EntityRow>[];
-    final row = await (_db.select(_db.brainWmState)
-          ..where((t) => t.sessionId.equals(sessionId)))
-        .getSingleOrNull();
-    if (row == null || row.characterId != characterId) return const <EntityRow>[];
+    final row = await (_db.select(
+      _db.brainWmState,
+    )..where((t) => t.sessionId.equals(sessionId))).getSingleOrNull();
+    if (row == null || row.characterId != characterId) {
+      return const <EntityRow>[];
+    }
     final decoded = _decodeJson(row.dataJson);
     if (decoded == null) return const <EntityRow>[];
     final ids = (decoded['ids'] as List?)?.cast<String>() ?? const <String>[];
@@ -555,9 +630,9 @@ class BrainEntityStore {
     }
     final result = <EntityRow>[];
     for (final id in ids) {
-      final entity = await (_db.select(_db.entities)
-            ..where((t) => t.id.equals(id)))
-          .getSingleOrNull();
+      final entity = await (_db.select(
+        _db.entities,
+      )..where((t) => t.id.equals(id))).getSingleOrNull();
       if (entity != null) result.add(entity);
     }
     return result;
@@ -615,10 +690,7 @@ class BrainEntityStore {
       final hasAnaphor = _anaphorPattern.hasMatch(text);
       EntityRow? caseEntity;
       if (caseAnchorEnabled) {
-        final anchor = extractCaseAnchor(
-          text,
-          symptomTerms: caseSymptomTerms,
-        );
+        final anchor = extractCaseAnchor(text, symptomTerms: caseSymptomTerms);
         if (anchor != null) {
           caseEntity = await ensureSessionCase(
             characterId: characterId,
@@ -778,7 +850,11 @@ class BrainEntityStore {
     final list = decoded?['aliases'];
     if (list is List) return list.map((item) => item.toString()).toList();
     // 兼容逗号分隔的老格式
-    return raw.split(',').map((item) => item.trim()).where((item) => item.isNotEmpty).toList();
+    return raw
+        .split(',')
+        .map((item) => item.trim())
+        .where((item) => item.isNotEmpty)
+        .toList();
   }
 
   static Map<String, dynamic>? _decodeJson(String raw) {

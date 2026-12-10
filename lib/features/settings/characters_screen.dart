@@ -10,7 +10,9 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:keepsake/core/characters/character_service.dart';
 import 'package:keepsake/core/providers.dart';
 import 'package:keepsake/core/theme.dart';
+
 import '../../core/ui/toast.dart';
+import 'character_picker_sheet.dart';
 
 /// 设置 → 角色卡。
 class CharactersScreen extends ConsumerStatefulWidget {
@@ -22,6 +24,8 @@ class CharactersScreen extends ConsumerStatefulWidget {
 
 class _CharactersScreenState extends ConsumerState<CharactersScreen> {
   late Future<List<CharacterSummary>> _future;
+  final TextEditingController _search = TextEditingController();
+  String _query = '';
 
   CharacterService get _service => CharacterService(ref.read(databaseProvider));
 
@@ -29,6 +33,12 @@ class _CharactersScreenState extends ConsumerState<CharactersScreen> {
   void initState() {
     super.initState();
     _future = _service.list();
+  }
+
+  @override
+  void dispose() {
+    _search.dispose();
+    super.dispose();
   }
 
   void _refresh() {
@@ -118,26 +128,28 @@ class _CharactersScreenState extends ConsumerState<CharactersScreen> {
   /// 保证「会话删了 = 记忆清干净」。
   Future<void> _cleanOrphans(List<CharacterSummary> orphans) async {
     if (orphans.isEmpty) return;
-    final bool ok = (await showDialog<bool>(
-      context: context,
-      builder: (dialogContext) => AlertDialog(
-        title: const Text('清理孤立角色卡？'),
-        content: Text(
-          '有 ${orphans.length} 张角色卡已经没有会话了。'
-          '清理会同时删掉它们的记忆、情绪和人格，无法恢复。',
-        ),
-        actions: [
-          TextButton(
-            onPressed: () => Navigator.of(dialogContext).pop(false),
-            child: const Text('取消'),
+    final bool ok =
+        (await showDialog<bool>(
+          context: context,
+          builder: (dialogContext) => AlertDialog(
+            title: const Text('清理孤立角色卡？'),
+            content: Text(
+              '有 ${orphans.length} 张角色卡已经没有会话了。'
+              '清理会同时删掉它们的记忆、情绪和人格，无法恢复。',
+            ),
+            actions: [
+              TextButton(
+                onPressed: () => Navigator.of(dialogContext).pop(false),
+                child: const Text('取消'),
+              ),
+              FilledButton(
+                onPressed: () => Navigator.of(dialogContext).pop(true),
+                child: const Text('清理'),
+              ),
+            ],
           ),
-          FilledButton(
-            onPressed: () => Navigator.of(dialogContext).pop(true),
-            child: const Text('清理'),
-          ),
-        ],
-      ),
-    )) ?? false;
+        )) ??
+        false;
     if (!ok) return;
     var removed = 0;
     for (final summary in orphans) {
@@ -162,20 +174,15 @@ class _CharactersScreenState extends ConsumerState<CharactersScreen> {
       _toast('没有别的角色卡可以合并');
       return;
     }
-    final target = await showDialog<CharacterSummary>(
-      context: context,
-      builder: (dialogContext) => SimpleDialog(
-        title: Text('把「${from.name}」合并到…'),
-        children: [
-          for (final other in targets)
-            SimpleDialogOption(
-              onPressed: () => Navigator.of(dialogContext).pop(other),
-              child: Text('${other.emoji} ${other.name}（${other.sessionCount} 个会话）'),
-            ),
-        ],
-      ),
+    // v0.4.66：不再把全部卡塞进 SimpleDialog；可搜索虚拟列表。
+    final CharacterRow? picked = await showCharacterPicker(
+      context,
+      cards: <CharacterRow>[for (final other in targets) other.card],
     );
-    if (target == null) return;
+    if (picked == null) return;
+    final CharacterSummary target = targets.firstWhere(
+      (CharacterSummary other) => other.card.id == picked.id,
+    );
     try {
       await _service.mergeCharacters(from.card.id, target.card.id);
       _toast('已合并到「${target.name}」');
@@ -226,6 +233,13 @@ class _CharactersScreenState extends ConsumerState<CharactersScreen> {
             );
           }
           final cards = snapshot.data ?? const <CharacterSummary>[];
+          final String query = _query.trim().toLowerCase();
+          final filtered = query.isEmpty
+              ? cards
+              : <CharacterSummary>[
+                  for (final summary in cards)
+                    if (summary.name.toLowerCase().contains(query)) summary,
+                ];
           if (cards.isEmpty) {
             return Center(
               child: Padding(
@@ -233,8 +247,11 @@ class _CharactersScreenState extends ConsumerState<CharactersScreen> {
                 child: Column(
                   mainAxisSize: MainAxisSize.min,
                   children: [
-                    Icon(Icons.groups_outlined,
-                        size: 56, color: theme.colorScheme.outline),
+                    Icon(
+                      Icons.groups_outlined,
+                      size: 56,
+                      color: theme.colorScheme.outline,
+                    ),
                     const SizedBox(height: 12),
                     Text('还没有角色卡', style: theme.textTheme.titleMedium),
                     const SizedBox(height: 8),
@@ -257,6 +274,28 @@ class _CharactersScreenState extends ConsumerState<CharactersScreen> {
           ];
           return Column(
             children: [
+              Padding(
+                padding: const EdgeInsets.fromLTRB(16, 8, 16, 8),
+                child: TextField(
+                  controller: _search,
+                  textInputAction: TextInputAction.search,
+                  onChanged: (String value) => setState(() => _query = value),
+                  decoration: InputDecoration(
+                    hintText: '搜索角色名',
+                    prefixIcon: const Icon(Icons.search),
+                    suffixIcon: _query.isEmpty
+                        ? null
+                        : IconButton(
+                            tooltip: '清除',
+                            icon: const Icon(Icons.close),
+                            onPressed: () {
+                              _search.clear();
+                              setState(() => _query = '');
+                            },
+                          ),
+                  ),
+                ),
+              ),
               if (orphans.isNotEmpty)
                 ListTile(
                   leading: Icon(
@@ -269,39 +308,49 @@ class _CharactersScreenState extends ConsumerState<CharactersScreen> {
                 ),
               if (orphans.isNotEmpty) const Divider(height: 1),
               Expanded(
-                child: ListView.separated(
-                  itemCount: cards.length,
-                  separatorBuilder: (_, _) => const Divider(height: 1),
-                  itemBuilder: (context, index) {
-                    final summary = cards[index];
-                    return ListTile(
-                      leading: CircleAvatar(
-                        child: Text(summary.emoji,
-                            style: const TextStyle(fontSize: 20)),
-                      ),
-                      title: Text(summary.name),
-                      subtitle: Text('${summary.sessionCount} 个会话'),
-                      onTap: () => _edit(summary),
-                      trailing: PopupMenuButton<String>(
-                        onSelected: (value) {
-                          switch (value) {
-                            case 'edit':
-                              _edit(summary);
-                            case 'merge':
-                              _merge(summary, cards);
-                            case 'delete':
-                              _delete(summary);
-                          }
+                child: filtered.isEmpty
+                    ? const Center(child: Text('没有匹配的角色卡'))
+                    : ListView.separated(
+                        itemCount: filtered.length,
+                        separatorBuilder: (_, _) => const Divider(height: 1),
+                        itemBuilder: (context, index) {
+                          final summary = filtered[index];
+                          return ListTile(
+                            leading: CircleAvatar(
+                              child: Text(
+                                summary.emoji,
+                                style: const TextStyle(fontSize: 20),
+                              ),
+                            ),
+                            title: Text(summary.name),
+                            subtitle: Text('${summary.sessionCount} 个会话'),
+                            onTap: () => _edit(summary),
+                            trailing: PopupMenuButton<String>(
+                              onSelected: (value) {
+                                switch (value) {
+                                  case 'edit':
+                                    _edit(summary);
+                                  case 'merge':
+                                    _merge(summary, cards);
+                                  case 'delete':
+                                    _delete(summary);
+                                }
+                              },
+                              itemBuilder: (_) => const [
+                                PopupMenuItem(value: 'edit', child: Text('编辑')),
+                                PopupMenuItem(
+                                  value: 'merge',
+                                  child: Text('合并到…'),
+                                ),
+                                PopupMenuItem(
+                                  value: 'delete',
+                                  child: Text('删除'),
+                                ),
+                              ],
+                            ),
+                          );
                         },
-                        itemBuilder: (_) => const [
-                          PopupMenuItem(value: 'edit', child: Text('编辑')),
-                          PopupMenuItem(value: 'merge', child: Text('合并到…')),
-                          PopupMenuItem(value: 'delete', child: Text('删除')),
-                        ],
                       ),
-                    );
-                  },
-                ),
               ),
             ],
           );
@@ -357,9 +406,13 @@ class _CharacterCardDialogState extends State<_CharacterCardDialog> {
     super.initState();
     _nameController = TextEditingController(text: widget.card?.name ?? '');
     _emojiController = TextEditingController(
-      text: (widget.card?.emoji ?? '').trim().isEmpty ? kDefaultCharacterEmoji : widget.card!.emoji,
+      text: (widget.card?.emoji ?? '').trim().isEmpty
+          ? kDefaultCharacterEmoji
+          : widget.card!.emoji,
     );
-    _descriptionController = TextEditingController(text: widget.card?.description ?? '');
+    _descriptionController = TextEditingController(
+      text: widget.card?.description ?? '',
+    );
     _promptController = TextEditingController(text: widget.card?.prompt ?? '');
   }
 
@@ -374,27 +427,37 @@ class _CharacterCardDialogState extends State<_CharacterCardDialog> {
 
   bool get _canSave => _nameController.text.trim().isNotEmpty;
 
-  InputDecoration _decoration(KeepsakeSkinColors s, {String? hint}) => InputDecoration(
-    hintText: hint,
-    filled: true,
-    fillColor: s.c.highest,
-    isDense: true,
-    counterText: '',
-    contentPadding: const EdgeInsets.symmetric(horizontal: 14, vertical: 12),
-    border: OutlineInputBorder(borderRadius: s.rCard, borderSide: BorderSide.none),
-    enabledBorder: OutlineInputBorder(
-      borderRadius: s.rCard,
-      borderSide: BorderSide(color: s.c.ov, width: 1),
-    ),
-    focusedBorder: OutlineInputBorder(
-      borderRadius: s.rCard,
-      borderSide: BorderSide(color: s.c.selBar, width: 1.2),
-    ),
-  );
+  InputDecoration _decoration(KeepsakeSkinColors s, {String? hint}) =>
+      InputDecoration(
+        hintText: hint,
+        filled: true,
+        fillColor: s.c.highest,
+        isDense: true,
+        counterText: '',
+        contentPadding: const EdgeInsets.symmetric(
+          horizontal: 14,
+          vertical: 12,
+        ),
+        border: OutlineInputBorder(
+          borderRadius: s.rCard,
+          borderSide: BorderSide.none,
+        ),
+        enabledBorder: OutlineInputBorder(
+          borderRadius: s.rCard,
+          borderSide: BorderSide(color: s.c.ov, width: 1),
+        ),
+        focusedBorder: OutlineInputBorder(
+          borderRadius: s.rCard,
+          borderSide: BorderSide(color: s.c.selBar, width: 1.2),
+        ),
+      );
 
   Widget _label(String text, ThemeData theme, KeepsakeSkinColors s) => Padding(
     padding: const EdgeInsets.only(bottom: 6),
-    child: Text(text, style: theme.textTheme.bodySmall?.copyWith(color: s.c.onV)),
+    child: Text(
+      text,
+      style: theme.textTheme.bodySmall?.copyWith(color: s.c.onV),
+    ),
   );
 
   @override

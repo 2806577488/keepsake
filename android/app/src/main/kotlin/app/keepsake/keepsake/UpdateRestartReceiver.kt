@@ -1,5 +1,6 @@
 package app.keepsake.keepsake
 
+import android.app.AlarmManager
 import android.app.Notification
 import android.app.NotificationChannel
 import android.app.NotificationManager
@@ -8,6 +9,7 @@ import android.content.BroadcastReceiver
 import android.content.Context
 import android.content.Intent
 import android.os.Build
+import android.os.SystemClock
 
 /**
  * 覆盖安装完成后把 App 拉回前台（v0.4.55）。
@@ -34,7 +36,30 @@ class UpdateRestartReceiver : BroadcastReceiver() {
             // 后台启动被系统拦下（Android 10+ / 华为等）：落到下面的通知。
             false
         }
+        // v0.4.66：有些厂商不抛异常、只在系统里静默丢弃 startActivity。
+        // 用 AlarmManager 的 PendingIntent 再拉一次（系统代发，不受后台启动限制）。
+        scheduleRelaunch(context, launch)
         if (!opened) postReopenNotification(context, launch)
+    }
+
+    /** 1.5 秒后由系统代发一次「打开 MainActivity」的 PendingIntent。 */
+    private fun scheduleRelaunch(context: Context, launch: Intent) {
+        try {
+            val pending = PendingIntent.getActivity(
+                context,
+                1002,
+                launch,
+                PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE,
+            )
+            val alarm = context.getSystemService(AlarmManager::class.java) ?: return
+            alarm.set(
+                AlarmManager.RTC_WAKEUP,
+                SystemClock.elapsedRealtime() + 1500L,
+                pending,
+            )
+        } catch (_: Exception) {
+            // 闹钟被限制也不影响更新本身。
+        }
     }
 
     /** 后台启动被拦时的兜底：一条「点此回到 App」的通知。 */

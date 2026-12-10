@@ -51,7 +51,10 @@ class BrainService {
   CompetenceStore get _competence => CompetenceStore(_db);
 
   /// 实体层：对象档案 / 关联原文 / 表意识槽位（v0.4.35）。
-  BrainEntityStore get _entities => BrainEntityStore(_db);
+  ///
+  /// v0.4.66：改成惰性单例，让 [BrainEntityStore] 的实体索引缓存能跨轮复用；
+  /// 否则每轮都新建一个 store，缓存立刻失效。
+  late final BrainEntityStore _entities = BrainEntityStore(_db);
 
   /// 红线触发词（与 `brain_competence.dart` 的硬安全检查同一口径）：
   /// 「专业规范」里带这些词的行同时当红线参与配伍/法定红线检查。
@@ -72,8 +75,9 @@ class BrainService {
   final Map<String, int> _turnCounters = <String, int>{};
 
   /// v2.3.4：上一轮真正注入的事实 id（会话隔离；测试/调试用）。
-  List<String> pendingFactIds(String sessionId) =>
-      List<String>.unmodifiable(_pendingFactIds[(sessionId).trim()] ?? const <String>[]);
+  List<String> pendingFactIds(String sessionId) => List<String>.unmodifiable(
+    _pendingFactIds[(sessionId).trim()] ?? const <String>[],
+  );
 
   /// v2.3.4（P0a）：下一轮用户文本的「确认 / 否定」。
   ///
@@ -167,7 +171,8 @@ class BrainService {
         for (final row in profileRows)
           if (row.safety == 1 || row.pinned == 1) '${row.label}：${row.value}',
       ];
-      final redlines = competenceRedlines ??
+      final redlines =
+          competenceRedlines ??
           competenceRules
               .where((rule) => _guardrailRedlinePattern.hasMatch(rule))
               .toList(growable: false);
@@ -191,7 +196,8 @@ class BrainService {
       // 能力/护栏不可用不影响对话（硬安全相关的 U 层仍照常注入）。
     }
 
-    final reserved = (profileSection.isEmpty ? 0 : profileSection.length + 2) +
+    final reserved =
+        (profileSection.isEmpty ? 0 : profileSection.length + 2) +
         (characterLine.isEmpty ? 0 : characterLine.length + 2) +
         (competenceLine.isEmpty ? 0 : competenceLine.length + 2) +
         (hardSafetyLine.isEmpty ? 0 : hardSafetyLine.length + 2);
@@ -218,8 +224,11 @@ class BrainService {
     final components = <String, Map<String, double>>{};
     final scores = <String, double>{};
     final recallLines = <String>[];
+
     /// v2.3.4：注入事实的置信/来源明细（explain 用）。
-    final factExplain = <String, ({String id, String side, double conf, String sourceKind})>{};
+    final factExplain =
+        <String, ({String id, String side, double conf, String sourceKind})>{};
+
     /// 注入行 → 事实 id（用于算「真正注入了哪些事实」）。
     final factLineIds = <String, String>{};
 
@@ -279,7 +288,9 @@ class BrainService {
           if (score < 0.06) continue;
           final snippet = oneLine(candidate.text, config.recallSnippetChars);
           if (snippet.isEmpty) continue;
-          recallLines.add('- 你以前说过（${timeLabel(candidate.createdAt)}）：$snippet');
+          recallLines.add(
+            '- 你以前说过（${timeLabel(candidate.createdAt)}）：$snippet',
+          );
           items.add(
             RecallItem(
               kind: 'turn',
@@ -373,23 +384,22 @@ class BrainService {
     }
 
     // 4) 预算内组装（U 层 + 角色行预留；先砍回忆，再砍人格）。
-    String recallText() => recallLines.isEmpty
-        ? ''
-        : '【工作记忆 · 相关回忆】\n${recallLines.join('\n')}';
+    String recallText() =>
+        recallLines.isEmpty ? '' : '【工作记忆 · 相关回忆】\n${recallLines.join('\n')}';
     List<String> keptFactIds() => <String>[
-          for (final line in recallLines)
-            if (factLineIds[line] != null) factLineIds[line]!,
-        ];
+      for (final line in recallLines)
+        if (factLineIds[line] != null) factLineIds[line]!,
+    ];
 
     List<String> buildParts() => <String>[
-          if (profileSection.isNotEmpty) profileSection,
-          // v2.3.6：硬安全段紧跟 U 层；能力档位行随后（都预留预算，不被回忆挤掉）。
-          if (hardSafetyLine.isNotEmpty) hardSafetyLine,
-          if (competenceLine.isNotEmpty) competenceLine,
-          if (personaLine.isNotEmpty) '【人格】$personaLine',
-          if (recallLines.isNotEmpty) recallText(),
-          if (characterLine.isNotEmpty) characterLine,
-        ];
+      if (profileSection.isNotEmpty) profileSection,
+      // v2.3.6：硬安全段紧跟 U 层；能力档位行随后（都预留预算，不被回忆挤掉）。
+      if (hardSafetyLine.isNotEmpty) hardSafetyLine,
+      if (competenceLine.isNotEmpty) competenceLine,
+      if (personaLine.isNotEmpty) '【人格】$personaLine',
+      if (recallLines.isNotEmpty) recallText(),
+      if (characterLine.isNotEmpty) characterLine,
+    ];
     var text = buildParts().join('\n\n');
     var dropped = 0;
     while (text.length > budget && recallLines.isNotEmpty) {
@@ -410,7 +420,8 @@ class BrainService {
     final needsHint = keptIdsList.any((id) {
       final info = factExplain[id];
       if (info == null) return false;
-      return info.conf < kLowConfidenceThreshold || info.sourceKind == 'inferred';
+      return info.conf < kLowConfidenceThreshold ||
+          info.sourceKind == 'inferred';
     });
     if (needsHint) text = '$text\n\n$kUncertainFactHint';
     if (text.isEmpty) return const BrainInjection();
@@ -499,7 +510,6 @@ class BrainService {
     }
   }
 
-
   /// 一轮结束后后台静默整理：情绪 / 人格 / 事实 / 情节 / 召回学习。
   Future<void> observeTurn({
     required BrainConfig config,
@@ -524,7 +534,11 @@ class BrainService {
         mood = update.state;
         // v0.4.55：数值没变（无信号 / 深夜已衰减过）就不写轨迹行，避免每轮加噪点。
         if (update.changed) {
-          await _store.saveMood(characterId, update.state, reason: update.reason);
+          await _store.saveMood(
+            characterId,
+            update.state,
+            reason: update.reason,
+          );
         }
       } catch (_) {}
     }
@@ -710,7 +724,8 @@ class BrainService {
       text: text,
       competence: competence,
       rules: rules,
-      redlines: redlines ??
+      redlines:
+          redlines ??
           rules
               .where((rule) => _guardrailRedlinePattern.hasMatch(rule))
               .toList(growable: false),
@@ -736,7 +751,7 @@ class BrainService {
   ///
   /// **只有设置页的显式编辑会调用这里；自动抽取永远不写 U。**
   Future<({bool ok, String? reason, String field, UserProfileEntry? entry})>
-      setUserProfile({
+  setUserProfile({
     required String field,
     required String value,
     bool? shareable,
@@ -744,16 +759,15 @@ class BrainService {
     bool? pinned,
     bool? confirmed,
     String? source,
-  }) =>
-          _store.upsertUserProfile(
-            field: field,
-            value: value,
-            shareable: shareable,
-            safety: safety,
-            pinned: pinned,
-            confirmed: confirmed,
-            source: source,
-          );
+  }) => _store.upsertUserProfile(
+    field: field,
+    value: value,
+    shareable: shareable,
+    safety: safety,
+    pinned: pinned,
+    confirmed: confirmed,
+    source: source,
+  );
 
   /// 导入后把整批历史「消化」进记忆层（事实 / 情节 / 人格 / 情绪）。
   ///
@@ -783,11 +797,12 @@ class BrainService {
       if (characterId.isEmpty) continue;
       if (watched.contains(session.id)) continue;
       try {
-        final rows = await (_db.select(_db.messages)
-              ..where((t) => t.sessionId.equals(session.id))
-              ..orderBy([(t) => OrderingTerm.asc(t.index)])
-              ..limit(maxMessagesPerSession))
-            .get();
+        final rows =
+            await (_db.select(_db.messages)
+                  ..where((t) => t.sessionId.equals(session.id))
+                  ..orderBy([(t) => OrderingTerm.asc(t.index)])
+                  ..limit(maxMessagesPerSession))
+                .get();
         if (rows.isEmpty) continue;
         final userTexts = <String>[];
         final assistantTexts = <String>[];
@@ -847,8 +862,8 @@ class BrainService {
         if (personaEnabled) {
           // 记忆开着时由 watched(情节) 保证每会话只整理一次；
           // 记忆关着时没有幂等标记，只在"还没有人格行"时种一次，避免每次启动都漂移。
-          final canCollect = memoryEnabled ||
-              !(await _store.hasPersonaTraits(characterId));
+          final canCollect =
+              memoryEnabled || !(await _store.hasPersonaTraits(characterId));
           if (canCollect) {
             final traits = await _store.personaTraits(characterId);
             final update = collectTraits(

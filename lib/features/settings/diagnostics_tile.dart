@@ -10,6 +10,7 @@ import 'package:share_plus/share_plus.dart';
 
 import 'package:keepsake/core/diagnostics.dart';
 import 'package:keepsake/core/providers.dart';
+
 import '../../core/ui/toast.dart';
 
 /// 「导出诊断日志」行。
@@ -42,7 +43,8 @@ class _DiagnosticsTileState extends ConsumerState<DiagnosticsTile> {
           ShareParams(
             files: <XFile>[XFile(file.path, mimeType: 'text/plain')],
             subject: 'Keepsake 诊断信息',
-            text: 'Keepsake 诊断信息（不含聊天原文与 API Key）',
+            // v0.4.66：文件分享只发 EXTRA_STREAM。同时带 text 会让部分
+            // 厂商（华为）的直接分享目标全部变成「无法使用直接分享功能」。
           ),
         );
       } catch (_) {

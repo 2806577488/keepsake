@@ -1,12 +1,15 @@
 // TTS（语音合成）客户端 + just_audio 播放。
 //
-// 端点：`ttsUrlOf(baseUrl)` = `{base}/audio/speech`（推断，OpenAI 风格）。
-// 请求体：由 `ttsBodyOf(text, voice, speed, format)` 生成，含
-//   `input` / `voice_id` / `speed` / `response_format`（均为 APK 字符串表证据字段）。
+// 端点（v0.4.66 修正）：
+// - DeepSeek：`POST https://api.deepseek.com/v1/tools/tts`，JSON
+//   `{text, voice_id, format, filter_markdown}`；音色 `stella`/`tide`，
+//   格式 `wav`（默认）/`pcm`，不支持语速；
+// - 其它 OpenAI 兼容平台：`{base}/audio/speech`，`input/voice_id/speed/response_format`。
+//
+// 之前一律用 `/audio/speech` + OpenAI 字段，DeepSeek 上会 404。
 // 响应：音频字节（wav/mp3）→ 写临时文件 `/keepsake_tts_*` → just_audio 播放。
 // 计费字数：`ttsBillingChars(text)`。
 //
-// 只有 DeepSeek 平台声明 supportsTts（详见 voice_guards.dart）。
 // 错误全部转成 VoiceError；音频临时文件在替换/释放时清理。
 
 import 'dart:async';
@@ -22,8 +25,14 @@ import 'package:path_provider/path_provider.dart';
 import 'package:keepsake/core/voice/voice_error.dart';
 import 'package:keepsake/core/voice/voice_guards.dart';
 
-/// TTS 路径后缀（推断，OpenAI 风格）。
+/// OpenAI 兼容平台的 TTS 路径后缀。
 const String ttsPathSuffix = '/audio/speech';
+
+/// DeepSeek 官方 TTS 路径（`POST /v1/tools/tts`）。
+const String deepSeekTtsPathSuffix = '/v1/tools/tts';
+
+/// DeepSeek 音色与格式（官方只有这两个音色；格式只有 wav/pcm）。
+const String deepSeekTtsDefaultVoice = 'stella';
 
 /// 默认 voice_id（接口未配置音色时的兜底值）。
 const String ttsDefaultVoice = 'default';
@@ -37,9 +46,16 @@ const double ttsDefaultSpeed = 1.0;
 /// TTS 临时文件前缀（情报原文 `/keepsake_tts_`）。
 const String tempTtsFilePrefix = '/keepsake_tts_';
 
-/// 推断的 TTS 端点。
+/// 是否 DeepSeek 官方语音端点。
+bool isDeepSeekTtsBase(String baseUrl) =>
+    baseUrl.toLowerCase().contains('api.deepseek.com');
+
+/// 解析 TTS 端点。
 String ttsUrlOf(String baseUrl) {
-  return '${normalizeVoiceBaseUrl(baseUrl)}$ttsPathSuffix';
+  final base = normalizeVoiceBaseUrl(baseUrl);
+  if (!isDeepSeekTtsBase(base)) return '$base$ttsPathSuffix';
+  if (base.toLowerCase().endsWith('/v1')) return '$base/tools/tts';
+  return '$base$deepSeekTtsPathSuffix';
 }
 
 /// 生成 TTS 请求体。
@@ -56,6 +72,27 @@ Map<String, Object?> ttsBodyOf(
     'voice_id': voice,
     'speed': speed,
     'response_format': format,
+  };
+}
+
+/// DeepSeek 官方 TTS 请求体（`POST /v1/tools/tts`）。
+///
+/// 官方字段：`text`（必填）、`voice_id`（`stella`/`tide`）、`format`（`wav`/`pcm`）、
+/// `filter_markdown`；**没有** `input`/`speed`/`response_format`。
+Map<String, Object?> deepSeekTtsBodyOf(
+  String text, {
+  String voice = deepSeekTtsDefaultVoice,
+  String format = 'wav',
+}) {
+  final safeVoice = (voice == 'stella' || voice == 'tide')
+      ? voice
+      : deepSeekTtsDefaultVoice;
+  return <String, Object?>{
+    'text': text,
+    'voice_id': safeVoice,
+    // pcm 是裸流（24k/16bit/mono），just_audio 不能直接播放，这里只用 wav。
+    'format': format == 'pcm' ? 'pcm' : 'wav',
+    'filter_markdown': true,
   };
 }
 
@@ -118,8 +155,8 @@ class TtsClient {
     http.Client? client,
     AudioPlayer? player,
     this.timeout = const Duration(seconds: 60),
-  })  : _injectedClient = client,
-        _injectedPlayer = player;
+  }) : _injectedClient = client,
+       _injectedPlayer = player;
 
   final http.Client? _injectedClient;
   final AudioPlayer? _injectedPlayer;
@@ -140,8 +177,7 @@ class TtsClient {
   bool _stoppedByUser = false;
   bool _disposed = false;
 
-  http.Client get _http =>
-      _injectedClient ?? (_ownedClient ??= http.Client());
+  http.Client get _http => _injectedClient ?? (_ownedClient ??= http.Client());
 
   /// 当前播放阶段。
   TtsPhase get phase => _phase;
@@ -193,9 +229,20 @@ class TtsClient {
       throw const VoiceError.notConfigured();
     }
 
-    final requestedFormat = _nonEmpty(format) ?? ttsDefaultFormat;
-    final voice = _nonEmpty(voiceId) ?? ttsDefaultVoice;
-    final body = ttsBodyOf(spoken, voice, speed, requestedFormat);
+    final bool deepSeek = isDeepSeekTtsBase(baseUrl);
+    var requestedFormat =
+        _nonEmpty(format) ?? (deepSeek ? 'wav' : ttsDefaultFormat);
+    var voice =
+        _nonEmpty(voiceId) ??
+        (deepSeek ? deepSeekTtsDefaultVoice : ttsDefaultVoice);
+    final Map<String, Object?> body;
+    if (deepSeek) {
+      // 官方只认 stella/tide 与 wav/pcm；speed 不支持，pcm 也不是可直接播放的容器。
+      requestedFormat = 'wav';
+      body = deepSeekTtsBodyOf(spoken, voice: voice);
+    } else {
+      body = ttsBodyOf(spoken, voice, speed, requestedFormat);
+    }
     final request = http.Request('POST', uri)
       ..headers['Authorization'] = 'Bearer $apiKey'
       ..headers['Content-Type'] = 'application/json; charset=utf-8'
@@ -205,8 +252,8 @@ class TtsClient {
     try {
       final streamed = await _http.send(request).timeout(timeout);
       final status = streamed.statusCode;
-      final contentType =
-          (streamed.headers['content-type'] ?? '').toLowerCase();
+      final contentType = (streamed.headers['content-type'] ?? '')
+          .toLowerCase();
       final bytes = await streamed.stream.toBytes().timeout(timeout);
 
       if (status < 200 || status >= 300) {
@@ -221,7 +268,8 @@ class TtsClient {
         throw const VoiceError.ttsBadResponse();
       }
 
-      final actualFormat = _formatFromContentType(contentType) ??
+      final actualFormat =
+          _formatFromContentType(contentType) ??
           _normalizeFormat(requestedFormat);
       final path = await _writeTempFile(bytes, actualFormat);
       if (_disposed) {

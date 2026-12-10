@@ -60,6 +60,7 @@ import 'package:flutter/services.dart';
 import 'package:http/http.dart' as http;
 import 'package:package_info_plus/package_info_plus.dart';
 import 'package:path/path.dart' as p;
+import 'package:permission_handler/permission_handler.dart';
 import 'package:path_provider/path_provider.dart';
 
 /// 更新相关的可展示错误。
@@ -605,14 +606,17 @@ abstract final class UpdateService {
       _patchProgress = onProgress;
       final String? path;
       try {
-        path = await _channel.invokeMethod<String>('applyPatch', <String, Object?>{
-          'patch': patchFile.absolute.path,
-          'outDir': dir.path,
-          'outName': 'keepsake-${info.latest}-${patch.abi}.apk',
-          'patchSha256': patch.patchSha256 ?? '',
-          'fromSha256': patch.fromSha256 ?? '',
-          'targetSha256': targetSha,
-        });
+        path = await _channel.invokeMethod<String>(
+          'applyPatch',
+          <String, Object?>{
+            'patch': patchFile.absolute.path,
+            'outDir': dir.path,
+            'outName': 'keepsake-${info.latest}-${patch.abi}.apk',
+            'patchSha256': patch.patchSha256 ?? '',
+            'fromSha256': patch.fromSha256 ?? '',
+            'targetSha256': targetSha,
+          },
+        );
       } on MissingPluginException {
         throw const UpdateException('差分更新不可用：原生通道不可用');
       } on PlatformException catch (error) {
@@ -734,9 +738,8 @@ abstract final class UpdateService {
           failures.add('HTTP ${response.statusCode}');
           continue;
         }
-        final match = RegExp(
-          r'[0-9a-fA-F]{64}',
-        ).firstMatch(utf8.decode(response.bodyBytes));
+        final match = RegExp(r'[0-9a-fA-F]{64}')
+            .firstMatch(utf8.decode(response.bodyBytes));
         if (match != null) return match.group(0)!.toLowerCase();
         failures.add('响应里没有 sha256');
       } catch (error) {
@@ -1005,10 +1008,7 @@ abstract final class UpdateService {
     }
     final file = File(path);
     if (!await file.exists()) {
-      throw UpdateException(
-        '安装失败：安装包不存在（$path）',
-        manualUrl: manualUrl,
-      );
+      throw UpdateException('安装失败：安装包不存在（$path）', manualUrl: manualUrl);
     }
     if (!await canInstallPackages()) {
       final hint = await installBlockedHint();
@@ -1017,6 +1017,13 @@ abstract final class UpdateService {
         manualUrl: manualUrl,
       );
     }
+    // v0.4.66：装完的通知兜底需要通知权限（Android 13+ 默认拒绝）。
+    // 只在这一步请求，不打扰其它场景；拒绝也不影响安装。
+    try {
+      if (!await Permission.notification.isGranted) {
+        await Permission.notification.request();
+      }
+    } catch (_) {}
     try {
       await _channel.invokeMethod<void>('installApk', <String, Object?>{
         'path': file.absolute.path,
@@ -1191,7 +1198,9 @@ abstract final class UpdateService {
     chosen ??= candidates.first;
 
     final sizeRaw = chosen['size'];
-    final size = sizeRaw is num ? sizeRaw.toInt() : int.tryParse('$sizeRaw') ?? 0;
+    final size = sizeRaw is num
+        ? sizeRaw.toInt()
+        : int.tryParse('$sizeRaw') ?? 0;
     final name = (chosen['name'] ?? 'keepsake.apk').toString();
     return ApkAsset(
       name: name,
@@ -1258,8 +1267,9 @@ abstract final class UpdateService {
       lowerName.contains('universal');
 
   /// 补丁名约定：`keepsake-<from>-to-<to>-<abi>.patch`。
-  static final RegExp _patchNamePattern =
-      RegExp(r'^keepsake-(.+)-to-(.+)-(arm64|arm)\.patch$');
+  static final RegExp _patchNamePattern = RegExp(
+    r'^keepsake-(.+)-to-(.+)-(arm64|arm)\.patch$',
+  );
 
   /// 从 `assets[]` 里收差分补丁（此时还没有 sha256，要靠元数据 json 补）。
   static List<PatchAsset> _pickPatches(Object? rawAssets) {
@@ -1277,7 +1287,9 @@ abstract final class UpdateService {
         continue;
       }
       final sizeRaw = asset['size'];
-      final size = sizeRaw is num ? sizeRaw.toInt() : int.tryParse('$sizeRaw') ?? 0;
+      final size = sizeRaw is num
+          ? sizeRaw.toInt()
+          : int.tryParse('$sizeRaw') ?? 0;
       out.add(
         PatchAsset(
           name: name,
@@ -1435,7 +1447,9 @@ abstract final class UpdateService {
       if (patch.fromVersion != current) continue;
       if (patch.toVersion != latest) continue;
       final fromSha = (patch.fromSha256 ?? '').toLowerCase();
-      if (installedSha != null && fromSha.isNotEmpty && fromSha != installedSha) {
+      if (installedSha != null &&
+          fromSha.isNotEmpty &&
+          fromSha != installedSha) {
         // 本机装的可能不是同一份构建（例如用户自己重签过）→ 这个补丁不能用。
         debugPrint('补丁 ${patch.name} 的 fromSha256 与本机不一致，跳过');
         continue;
@@ -1527,7 +1541,9 @@ abstract final class UpdateService {
     if (value.isEmpty) return const <int>[];
     return value
         .split('.')
-        .map((part) => int.tryParse(part.replaceAll(RegExp(r'[^0-9]'), '')) ?? 0)
+        .map(
+          (part) => int.tryParse(part.replaceAll(RegExp(r'[^0-9]'), '')) ?? 0,
+        )
         .toList(growable: false);
   }
 }

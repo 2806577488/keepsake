@@ -512,7 +512,6 @@ class _SessionsScreenState extends ConsumerState<SessionsScreen> {
         ShareParams(
           files: <XFile>[XFile(result.path, mimeType: 'application/zip')],
           subject: result.fileName,
-          text: result.fileName,
         ),
       );
       if (mounted) _toast('已导出 ${result.sessions} 个会话');

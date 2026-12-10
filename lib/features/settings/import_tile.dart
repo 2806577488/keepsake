@@ -32,6 +32,7 @@ import 'package:keepsake/core/import/import_task.dart';
 import 'package:keepsake/core/providers.dart';
 import 'package:keepsake/core/theme.dart';
 import 'package:keepsake/features/settings/permission_card.dart';
+
 import '../../core/ui/toast.dart';
 
 /// 是否是看起来像 DeepSeek 导出 ZIP 的下载链接。
@@ -91,9 +92,8 @@ class _ImportHistoryTileState extends ConsumerState<ImportHistoryTile> {
     }
     // 还是拒绝：永久拒绝就把按钮换成「去设置」并补一句说明。
     setState(
-      () => _permission = _PermissionIssue(
-        permanent: status.isPermanentlyDenied,
-      ),
+      () =>
+          _permission = _PermissionIssue(permanent: status.isPermanentlyDenied),
     );
   }
 
@@ -106,9 +106,8 @@ class _ImportHistoryTileState extends ConsumerState<ImportHistoryTile> {
     if (_picking || _downloading) return;
     String? clipboard;
     try {
-      clipboard = await Clipboard.getData(Clipboard.kTextPlain).then(
-        (data) => data?.text,
-      );
+      clipboard = await Clipboard.getData(Clipboard.kTextPlain)
+          .then((data) => data?.text);
     } catch (_) {
       clipboard = null;
     }
@@ -187,13 +186,14 @@ class _ImportHistoryTileState extends ConsumerState<ImportHistoryTile> {
   Future<String?> _askLink() async {
     String? clipboard;
     try {
-      clipboard = await Clipboard.getData(Clipboard.kTextPlain).then(
-        (data) => data?.text?.trim(),
-      );
+      clipboard = await Clipboard.getData(Clipboard.kTextPlain)
+          .then((data) => data?.text?.trim());
     } catch (_) {
       clipboard = null;
     }
-    final initial = _looksLikeExportUrl(clipboard ?? '') ? clipboard!.trim() : '';
+    final initial = _looksLikeExportUrl(clipboard ?? '')
+        ? clipboard!.trim()
+        : '';
     final controller = TextEditingController(text: initial);
     final result = await showDialog<String>(
       context: context,
@@ -216,7 +216,8 @@ class _ImportHistoryTileState extends ConsumerState<ImportHistoryTile> {
               keyboardType: TextInputType.url,
               decoration: const InputDecoration(
                 labelText: '下载链接',
-                hintText: 'https://deepseek-chat-history-exports-prod.obs...zip?...',
+                hintText:
+                    'https://deepseek-chat-history-exports-prod.obs...zip?...',
                 border: OutlineInputBorder(),
               ),
             ),
@@ -241,7 +242,9 @@ class _ImportHistoryTileState extends ConsumerState<ImportHistoryTile> {
 
   String _fileNameFor(String url) {
     final uri = Uri.tryParse(url);
-    final last = uri?.pathSegments.isEmpty ?? true ? '' : uri!.pathSegments.last;
+    final last = uri?.pathSegments.isEmpty ?? true
+        ? ''
+        : uri!.pathSegments.last;
     if (last.toLowerCase().endsWith('.zip')) return last;
     return 'deepseek_data-${DateTime.now().millisecondsSinceEpoch}.zip';
   }
@@ -429,8 +432,9 @@ class _ImportHistoryTileState extends ConsumerState<ImportHistoryTile> {
               onPressed: () => Navigator.of(dialogContext).pop(
                 _ImportChoice(
                   mode: mode,
-                  singleCardName:
-                      mode == 'single' ? nameController.text.trim() : null,
+                  singleCardName: mode == 'single'
+                      ? nameController.text.trim()
+                      : null,
                 ),
               ),
               child: const Text('确认导入'),
@@ -471,9 +475,8 @@ class _ImportHistoryTileState extends ConsumerState<ImportHistoryTile> {
           );
         default:
           // 默认：每个会话独立一张卡 = 每个对话独立记忆域（不串台）。
-          for (final id in ids) {
-            await service.ensureForSession(id, source: kCharacterSourceImport);
-          }
+          // v0.4.66：显式建卡；以前调 ensureForSession 不传名字，全部落到同一张默认卡。
+          await service.assignPerSessionCards(ids);
       }
       // 卡名收敛（未命名会话/状态句 → 主题名）+ 把整批历史消化进记忆层
       // （事实 / 情节 / 人格 / 情绪）；后台跑，失败静默。
@@ -575,9 +578,7 @@ class _ImportHistoryTileState extends ConsumerState<ImportHistoryTile> {
           Padding(
             padding: const EdgeInsets.fromLTRB(72, 0, 16, 8),
             child: LinearProgressIndicator(
-              value: _downloading
-                  ? _downloadProgress
-                  : progress?.fraction,
+              value: _downloading ? _downloadProgress : progress?.fraction,
               minHeight: 3,
               borderRadius: s.rPill,
             ),

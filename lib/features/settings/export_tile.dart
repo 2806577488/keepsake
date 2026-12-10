@@ -14,6 +14,7 @@ import 'package:share_plus/share_plus.dart';
 
 import 'package:keepsake/core/export/exporter.dart';
 import 'package:keepsake/core/providers.dart';
+
 import '../../core/ui/toast.dart';
 
 /// 「导出备份」行。
@@ -55,7 +56,6 @@ class _ExportBackupTileState extends ConsumerState<ExportBackupTile> {
           ShareParams(
             files: <XFile>[XFile(result.path, mimeType: 'application/zip')],
             subject: result.fileName,
-            text: result.fileName,
           ),
         );
       } catch (_) {

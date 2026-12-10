@@ -2,12 +2,14 @@ import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import 'package:keepsake/core/brain/brain_character.dart';
+import 'package:keepsake/core/ui/dialog_multiline_field.dart';
 import 'package:keepsake/core/brain/brain_entities.dart';
 import 'package:keepsake/core/brain/brain_entities_store.dart';
 import 'package:keepsake/core/providers.dart';
 import 'package:keepsake/core/theme.dart';
 
 import 'character_picker_sheet.dart';
+import 'entity_list_screen.dart';
 
 /// 「大脑分层」查看页（v0.4.36）。
 ///
@@ -292,8 +294,9 @@ class _BrainLayersScreenState extends ConsumerState<BrainLayersScreen> {
                       title: Text('还没有对象档案'),
                       subtitle: Text('对话里出现「患者某某」「客户某某」这类明确称呼时会自动建'),
                     )
-                  else
-                    for (final entity in _entities)
+                  else ...[
+                    // v0.4.66：只直出最近 20 条，更多进全量页（虚拟列表 + 搜索）。
+                    for (final entity in _entities.take(20))
                       ListTile(
                         leading: Icon(_iconOf(entity.kind)),
                         title: Text(entity.name),
@@ -301,6 +304,21 @@ class _BrainLayersScreenState extends ConsumerState<BrainLayersScreen> {
                         trailing: const Icon(Icons.chevron_right),
                         onTap: () => _showEntity(entity),
                       ),
+                    if (_entities.length > 20)
+                      ListTile(
+                        leading: const Icon(Icons.list_alt_outlined),
+                        title: Text('查看全部 ${_entities.length} 个实体'),
+                        trailing: const Icon(Icons.chevron_right),
+                        onTap: () => Navigator.of(context).push(
+                          MaterialPageRoute<void>(
+                            builder: (_) => EntityListScreen(
+                              entities: _entities,
+                              onOpen: _showEntity,
+                            ),
+                          ),
+                        ),
+                      ),
+                  ],
                   _sectionTitle('病例 · 没有名字也能认人', theme),
                   SwitchListTile(
                     secondary: const Icon(Icons.medical_information_outlined),
@@ -387,6 +405,7 @@ class _BrainLayersScreenState extends ConsumerState<BrainLayersScreen> {
         final s = KeepsakeSkinColors.of(dialogContext);
         return AlertDialog(
           shape: RoundedRectangleBorder(borderRadius: s.rSheet),
+          scrollable: true,
           title: const Text('病例症状词表'),
           content: SizedBox(
             width: _dialogWidth(dialogContext),
@@ -401,15 +420,9 @@ class _BrainLayersScreenState extends ConsumerState<BrainLayersScreen> {
                   style: Theme.of(dialogContext).textTheme.bodySmall,
                 ),
                 const SizedBox(height: 10),
-                TextField(
+                DialogMultilineField(
                   controller: controller,
-                  autofocus: true,
-                  minLines: 6,
-                  maxLines: 12,
-                  decoration: const InputDecoration(
-                    hintText: '每行一个词，例如：\n头晕\n胃胀',
-                    border: OutlineInputBorder(),
-                  ),
+                  hintText: '每行一个词，例如：\n头晕\n胃胀',
                 ),
                 const SizedBox(height: 8),
                 Text(
