@@ -205,9 +205,27 @@
       window.mermaid.initialize({
         startOnLoad: false,
         securityLevel: 'strict',
-        theme: 'default',
+        // 默认主题是紫色，和 App 的纸感绿色不搭；用 base + 自定义变量。
+        theme: 'base',
+        themeVariables: {
+          primaryColor: '#E7F0EA',
+          primaryTextColor: '#1F2A24',
+          primaryBorderColor: '#7A9A86',
+          lineColor: '#5A6B61',
+          secondaryColor: '#F5EFE2',
+          tertiaryColor: '#FFFFFF',
+          fontFamily: 'sans-serif',
+          fontSize: '16px'
+        },
         fontFamily: 'sans-serif',
-        flowchart: { htmlLabels: false, useMaxWidth: false },
+        flowchart: {
+          htmlLabels: false,
+          useMaxWidth: false,
+          curve: 'basis',
+          nodeSpacing: 45,
+          rankSpacing: 55,
+          padding: 12
+        },
         sequence: { useMaxWidth: false },
         gantt: { useMaxWidth: false },
         class: { useMaxWidth: false },

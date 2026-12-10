@@ -548,38 +548,85 @@ class _MermaidBlockState extends State<MermaidBlock> {
         final size = _measure(constraints, viewBox);
         return Padding(
           padding: const EdgeInsets.symmetric(vertical: 6),
-          child: Container(
-            width: double.infinity,
-            padding: const EdgeInsets.all(10),
-            decoration: BoxDecoration(
-              color: scheme.surfaceContainerLowest,
-              borderRadius: s.rCard,
-              border: Border.all(color: scheme.outlineVariant),
-            ),
-            child: Center(
-              child: SvgPicture.string(
-                svg,
-                width: size.width,
-                height: size.height,
-                fit: BoxFit.contain,
-                placeholderBuilder: (_) => SizedBox(
-                  width: size.width,
-                  height: size.height,
-                  child: const Center(
-                    child: SizedBox(
-                      width: 18,
-                      height: 18,
-                      child: CircularProgressIndicator(strokeWidth: 2),
+          child: GestureDetector(
+            onTap: () => _openViewer(context, svg),
+            child: Stack(
+              children: <Widget>[
+                Container(
+                  width: double.infinity,
+                  padding: const EdgeInsets.all(10),
+                  decoration: BoxDecoration(
+                    color: scheme.surfaceContainerLowest,
+                    borderRadius: s.rCard,
+                    border: Border.all(color: scheme.outlineVariant),
+                  ),
+                  child: Center(
+                    child: SvgPicture.string(
+                      svg,
+                      width: size.width,
+                      height: size.height,
+                      fit: BoxFit.contain,
+                      placeholderBuilder: (_) => SizedBox(
+                        width: size.width,
+                        height: size.height,
+                        child: const Center(
+                          child: SizedBox(
+                            width: 18,
+                            height: 18,
+                            child: CircularProgressIndicator(strokeWidth: 2),
+                          ),
+                        ),
+                      ),
+                      errorBuilder: (_, _, _) =>
+                          _fallbackCode(context, kMermaidErrorText),
                     ),
                   ),
                 ),
-                errorBuilder: (_, _, _) =>
-                    _fallbackCode(context, kMermaidErrorText),
-              ),
+                Positioned(
+                  right: 8,
+                  bottom: 8,
+                  child: DecoratedBox(
+                    decoration: BoxDecoration(
+                      color: scheme.surface.withValues(alpha: 0.88),
+                      borderRadius: BorderRadius.circular(14),
+                      border: Border.all(color: scheme.outlineVariant),
+                    ),
+                    child: Padding(
+                      padding: const EdgeInsets.symmetric(
+                        horizontal: 8,
+                        vertical: 5,
+                      ),
+                      child: Row(
+                        mainAxisSize: MainAxisSize.min,
+                        children: <Widget>[
+                          Icon(
+                            Icons.zoom_out_map,
+                            size: 14,
+                            color: scheme.onSurfaceVariant,
+                          ),
+                          const SizedBox(width: 4),
+                          Text(
+                            '放大',
+                            style: theme.textTheme.labelSmall?.copyWith(
+                              color: scheme.onSurfaceVariant,
+                            ),
+                          ),
+                        ],
+                      ),
+                    ),
+                  ),
+                ),
+              ],
             ),
           ),
         );
       },
+    );
+  }
+
+  void _openViewer(BuildContext context, String svg) {
+    Navigator.of(context).push(
+      MaterialPageRoute<void>(builder: (_) => MermaidViewerPage(svg: svg)),
     );
   }
 
@@ -762,6 +809,101 @@ class _MermaidBlockState extends State<MermaidBlock> {
                   ),
                 ),
               ],
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+}
+
+/// 全屏图表查看器：双指缩放 / 拖动 / 双击复位。
+class MermaidViewerPage extends StatefulWidget {
+  const MermaidViewerPage({super.key, required this.svg});
+
+  final String svg;
+
+  @override
+  State<MermaidViewerPage> createState() => _MermaidViewerPageState();
+}
+
+class _MermaidViewerPageState extends State<MermaidViewerPage> {
+  final TransformationController _controller = TransformationController();
+
+  @override
+  void dispose() {
+    _controller.dispose();
+    super.dispose();
+  }
+
+  void _reset() {
+    _controller.value = Matrix4.identity();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final ThemeData theme = Theme.of(context);
+    final ColorScheme scheme = theme.colorScheme;
+    return Scaffold(
+      backgroundColor: scheme.surface,
+      appBar: AppBar(
+        title: const Text('图表'),
+        actions: <Widget>[
+          IconButton(
+            tooltip: '复位',
+            onPressed: _reset,
+            icon: const Icon(Icons.center_focus_strong),
+          ),
+        ],
+      ),
+      body: Stack(
+        children: <Widget>[
+          LayoutBuilder(
+            builder: (BuildContext context, BoxConstraints constraints) {
+              return GestureDetector(
+                onDoubleTap: _reset,
+                child: InteractiveViewer(
+                  transformationController: _controller,
+                  minScale: 0.6,
+                  maxScale: 8,
+                  boundaryMargin: const EdgeInsets.all(200),
+                  child: SizedBox(
+                    width: constraints.maxWidth,
+                    height: constraints.maxHeight,
+                    child: Center(
+                      child: SvgPicture.string(widget.svg, fit: BoxFit.contain),
+                    ),
+                  ),
+                ),
+              );
+            },
+          ),
+          Positioned(
+            left: 0,
+            right: 0,
+            bottom: 18,
+            child: IgnorePointer(
+              child: Center(
+                child: DecoratedBox(
+                  decoration: BoxDecoration(
+                    color: scheme.surface.withValues(alpha: 0.88),
+                    borderRadius: BorderRadius.circular(16),
+                    border: Border.all(color: scheme.outlineVariant),
+                  ),
+                  child: Padding(
+                    padding: const EdgeInsets.symmetric(
+                      horizontal: 12,
+                      vertical: 6,
+                    ),
+                    child: Text(
+                      '双指缩放 · 拖动查看 · 双击复位',
+                      style: theme.textTheme.labelSmall?.copyWith(
+                        color: scheme.onSurfaceVariant,
+                      ),
+                    ),
+                  ),
+                ),
+              ),
             ),
           ),
         ],
