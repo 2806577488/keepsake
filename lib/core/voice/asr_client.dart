@@ -1,13 +1,14 @@
 // ASR（语音识别）客户端。
 //
-// 端点：`asrUrlOf(baseUrl)` = `{base}/audio/transcriptions`（OpenAI Whisper 风格）。
-// 请求：multipart/form-data，字段 `file`（WAV 字节，audio/wav）+ `model`（默认 whisper-1，
-// 可覆盖；DeepSeek 的 ASR 模型名没有字符串证据，故用 Whisper 惯例值）。
+// 端点（v0.4.61 修正）：
+// - DeepSeek：`POST https://api.deepseek.com/v1/tools/asr`（官方文档，2026-11 全家桶 API）；
+//   只收 multipart 的 `file` 字段（16 位 PCM WAV / Ogg Opus），没有 `model`/`language` 参数；
+// - 其它声明 supportsAsr 的 OpenAI 兼容平台：`{base}/audio/transcriptions`（Whisper 风格）。
+//
+// 之前一律用 `{base}/audio/transcriptions`，DeepSeek 上会 404/401，App 又把它映射成
+// 「当前平台可能不支持 ASR」，看起来像功能没做，实际是端点写错。
+//
 // 响应：JSON，取 `text` 字段。
-//
-// 只有 DeepSeek 平台声明 supportsAsr：其它平台直接抛
-// 「语音识别接口不存在：当前平台可能不支持 ASR（目前只有 DeepSeek 提供）」。
-//
 // 错误全部转成 VoiceError，UI 用 `voiceErrorMessage(e)` 展示。
 
 import 'dart:async';
@@ -20,23 +21,35 @@ import 'package:http/http.dart' as http;
 import 'package:keepsake/core/voice/voice_error.dart';
 import 'package:keepsake/core/voice/voice_guards.dart';
 
-/// ASR 路径后缀（推断，OpenAI Whisper 习惯）。
+/// OpenAI 兼容平台的 ASR 路径后缀（Whisper 习惯）。
 const String asrPathSuffix = '/audio/transcriptions';
 
-/// 默认 ASR 模型名（Whisper 惯用值，可被调用方覆盖）。
+/// DeepSeek 官方 ASR 路径（`POST /v1/tools/asr`）。
+const String deepSeekAsrPathSuffix = '/v1/tools/asr';
+
+/// 默认 ASR 模型名（只对 OpenAI 兼容平台生效；DeepSeek 不要 model 参数）。
 const String defaultAsrModel = 'whisper-1';
 
-/// 推断的 ASR 端点。
+/// 当前 baseUrl 是不是 DeepSeek 官方。
+bool isDeepSeekVoiceBase(String baseUrl) =>
+    baseUrl.toLowerCase().contains('api.deepseek.com');
+
+/// 解析 ASR 端点。
+///
+/// - DeepSeek → `{base}/v1/tools/asr`（base 已带 `/v1` 时不重复）；
+/// - 其它 → `{base}/audio/transcriptions`。
 String asrUrlOf(String baseUrl) {
-  return '${normalizeVoiceBaseUrl(baseUrl)}$asrPathSuffix';
+  final base = normalizeVoiceBaseUrl(baseUrl);
+  if (!isDeepSeekVoiceBase(base)) return '$base$asrPathSuffix';
+  final lower = base.toLowerCase();
+  if (lower.endsWith('/v1')) return '$base/tools/asr';
+  return '$base$deepSeekAsrPathSuffix';
 }
 
 /// 语音识别客户端。
 class AsrClient {
-  AsrClient({
-    http.Client? client,
-    this.timeout = const Duration(seconds: 60),
-  }) : _injectedClient = client;
+  AsrClient({http.Client? client, this.timeout = const Duration(seconds: 60)})
+    : _injectedClient = client;
 
   final http.Client? _injectedClient;
 
@@ -75,11 +88,14 @@ class AsrClient {
 
     final request = http.MultipartRequest('POST', uri)
       ..headers['Authorization'] = 'Bearer $apiKey'
-      ..headers['Accept'] = 'application/json'
-      ..fields['model'] = _nonEmpty(model) ?? defaultAsrModel;
-    final languageCode = _nonEmpty(language);
-    if (languageCode != null) {
-      request.fields['language'] = languageCode;
+      ..headers['Accept'] = 'application/json';
+    // DeepSeek 的 /v1/tools/asr 只认 file；model/language 是 Whisper 兼容平台的参数。
+    if (!isDeepSeekVoiceBase(baseUrl)) {
+      request.fields['model'] = _nonEmpty(model) ?? defaultAsrModel;
+      final languageCode = _nonEmpty(language);
+      if (languageCode != null) {
+        request.fields['language'] = languageCode;
+      }
     }
     request.files.add(
       http.MultipartFile.fromBytes(
