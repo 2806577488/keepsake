@@ -78,7 +78,10 @@ class SessionPreview {
       ...userTexts,
       if (assistantText.trim().isNotEmpty) assistantText,
     ];
-    final joined = parts.map((e) => e.trim()).where((e) => e.isNotEmpty).join('。');
+    final joined = parts
+        .map((e) => e.trim())
+        .where((e) => e.isNotEmpty)
+        .join('。');
     return joined.length <= kClusterTextMaxChars
         ? joined
         : joined.substring(0, kClusterTextMaxChars);
@@ -157,8 +160,9 @@ Map<String, double> bigramFrequencies(
   int maxChars = kClusterTextMaxChars,
 }) {
   final normalized = (text ?? '').replaceAll(_nonWord, '').toLowerCase();
-  final source =
-      normalized.length <= maxChars ? normalized : normalized.substring(0, maxChars);
+  final source = normalized.length <= maxChars
+      ? normalized
+      : normalized.substring(0, maxChars);
   final result = <String, double>{};
   for (var i = 0; i + 1 < source.length; i++) {
     final gram = source.substring(i, i + 2);
@@ -201,18 +205,71 @@ double cosineOf(Map<String, double> a, Map<String, double> b) {
 }
 
 /// 预处理后的会话特征（一次算好，重复用于两两比较）。
+///
+/// v0.4.59：把「归一化标题」和「正文向量模长」也缓存下来。
+/// 之前 `sessionSimilarity` 每一对都重新跑一次标题归一化（正则）
+/// 并把 b 的模长重算一遍：3587 个会话约 640 万对，光这两项就是几十亿次运算。
 class _Features {
   _Features(SessionPreview preview)
-      : titleGrams = <String>{
-          for (final entry in bigramFrequencies(preview.title, maxChars: 80).keys)
-            entry,
-        },
-        bodyFreq = bigramFrequencies(preview.bodyText);
+    : titleGrams = <String>{
+        for (final entry in bigramFrequencies(preview.title, maxChars: 80).keys)
+          entry,
+      },
+      bodyFreq = bigramFrequencies(preview.bodyText),
+      normalizedTitle = normalizeClusterTitle(preview.title) {
+    var sum = 0.0;
+    for (final value in bodyFreq.values) {
+      sum += value * value;
+    }
+    bodyNorm = math.sqrt(sum);
+  }
 
   final Set<String> titleGrams;
   final Map<String, double> bodyFreq;
 
+  /// 归一化标题（`相似度` 里「标题完全相同 → 至少 0.75」用）。
+  final String normalizedTitle;
+
+  /// 正文 TF 向量的模长（余弦用）。
+  late final double bodyNorm;
+
   bool get isEmpty => titleGrams.isEmpty && bodyFreq.isEmpty;
+}
+
+/// 两段会话是否在阈值内（与 [sessionSimilarity] 的判定等价，但复用缓存）。
+///
+/// 精确等价：`sim = (titleSim + bodySim) / 2`；
+/// - `titleSim >= 2 * threshold` 时，即使正文相似度为 0 也已达标，省掉余弦；
+/// - 归一化标题相同且 `threshold <= 0.75` 时，`max(sim, 0.75)` 必然达标；
+/// - 其余情况才真正算余弦；浮点运算顺序与 [sessionSimilarity] 一致。
+/// 缓存模长版余弦（与 [cosineOf] 数值一致；点积遍历顺序相同）。
+double _cosineOfFeatures(_Features a, _Features b) {
+  if (a.bodyNorm <= 0 || b.bodyNorm <= 0) return 0;
+  var dot = 0.0;
+  for (final entry in a.bodyFreq.entries) {
+    final other = b.bodyFreq[entry.key];
+    if (other != null) dot += entry.value * other;
+  }
+  return dot / (a.bodyNorm * b.bodyNorm);
+}
+
+bool _isLinked(_Features a, _Features b, double threshold) {
+  final double titleSim = jaccardOf(a.titleGrams, b.titleGrams);
+  final double doubled = threshold * 2;
+  if (titleSim >= doubled) return true;
+  if (a.normalizedTitle.isNotEmpty &&
+      a.normalizedTitle == b.normalizedTitle &&
+      threshold <= 0.75) {
+    return true;
+  }
+  final double needBody = doubled - titleSim;
+  if (needBody <= 0) return true;
+  final double bodySim = _cosineOfFeatures(a, b);
+  // 与 sessionSimilarity 用同一套权重公式，避免临界值的浮点差异。
+  final double sim =
+      (titleSim * kTitleWeight + bodySim * kBodyWeight) /
+      (kTitleWeight + kBodyWeight);
+  return sim >= threshold;
 }
 
 /// 两条会话的相似度（0..1）：标题 Jaccard × 0.5 + 正文 TF-IDF 余弦 × 0.5。
@@ -227,13 +284,16 @@ double sessionSimilarity(
   final fa = featureA ?? _Features(a);
   final fb = featureB ?? _Features(b);
   final titleSim = jaccardOf(fa.titleGrams, fb.titleGrams);
-  final bodySim = cosineOf(fa.bodyFreq, fb.bodyFreq);
+  // 有缓存特征时直接用缓存的模长（结果与 cosineOf 相同，省掉重复求和）。
+  final bodySim = featureA != null && featureB != null
+      ? _cosineOfFeatures(fa, fb)
+      : cosineOf(fa.bodyFreq, fb.bodyFreq);
   final weightSum = titleWeight + bodyWeight;
   if (weightSum <= 0) return 0;
   final sim = (titleSim * titleWeight + bodySim * bodyWeight) / weightSum;
   // 标题完全相同且不属于噪声：至少给一个「确认是同一话题」的下限。
-  final normalizedA = normalizeClusterTitle(a.title);
-  final normalizedB = normalizeClusterTitle(b.title);
+  final normalizedA = fa.normalizedTitle;
+  final normalizedB = fb.normalizedTitle;
   if (normalizedA.isNotEmpty && normalizedA == normalizedB) {
     return math.max(sim, 0.75);
   }
@@ -243,7 +303,7 @@ double sessionSimilarity(
 /// 并查集。
 class _UnionFind {
   _UnionFind(int size)
-      : _parent = List<int>.generate(size, (int index) => index);
+    : _parent = List<int>.generate(size, (int index) => index);
 
   final List<int> _parent;
 
@@ -277,6 +337,7 @@ List<SessionCluster> clusterSessions(
   List<SessionPreview> sessions, {
   double threshold = kClusterThreshold,
   int titleDedupeStart = 2,
+
   /// 聚类进度（v0.4.56）：每处理完一行回调一次，后台补建几万个会话时 UI 才有反馈。
   void Function(int done, int total)? onProgress,
 }) {
@@ -289,13 +350,8 @@ List<SessionCluster> clusterSessions(
     if (!features[i].isEmpty) {
       for (var j = i + 1; j < sessions.length; j++) {
         if (features[j].isEmpty) continue;
-        final sim = sessionSimilarity(
-          sessions[i],
-          sessions[j],
-          featureA: features[i],
-          featureB: features[j],
-        );
-        if (sim >= threshold) uf.union(i, j);
+        // v0.4.59：判定等价，但复用缓存的标题归一化/模长，跳过不必要的余弦。
+        if (_isLinked(features[i], features[j], threshold)) uf.union(i, j);
       }
     }
     onProgress?.call(i + 1, sessions.length);
@@ -350,7 +406,9 @@ List<SessionCluster> clusterSessions(
   clusters.sort((a, b) {
     final bySize = b.size.compareTo(a.size);
     if (bySize != 0) return bySize;
-    return (order[a.sessionIds.first] ?? 0).compareTo(order[b.sessionIds.first] ?? 0);
+    return (order[a.sessionIds.first] ?? 0).compareTo(
+      order[b.sessionIds.first] ?? 0,
+    );
   });
 
   // 5) 簇名去重（不同话题可能都叫「RAG 笔记」）。

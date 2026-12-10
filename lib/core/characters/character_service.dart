@@ -15,6 +15,7 @@ import 'package:keepsake/core/brain/brain_store.dart';
 import 'package:keepsake/core/db/database.dart';
 
 import 'character_clustering.dart';
+import 'cluster_isolate.dart';
 
 export 'character_clustering.dart';
 
@@ -441,15 +442,21 @@ class CharacterService {
     double threshold = kClusterThreshold,
     void Function(int done, int total)? onClusterProgress,
   }) async {
+    // v0.4.59：原来按 id 逐条 `sessionById` + `characterById`（N+1 查询），
+    // 3587 个会话要 7000+ 次往返。这里各查一次，顺序仍按调用方给的 sessionIds。
+    final sessions = await db.allSessions();
+    final cardIds = <String>{
+      for (final card in await db.allCharacters()) card.id,
+    };
+    final byId = <String, Session>{
+      for (final session in sessions) session.id: session,
+    };
     final unbound = <String>[];
     for (final id in sessionIds) {
-      final session = await db.sessionById(id);
+      final session = byId[id];
       if (session == null) continue;
       final characterId = (session.characterId ?? '').trim();
-      if (characterId.isNotEmpty) {
-        final existing = await db.characterById(characterId);
-        if (existing != null) continue;
-      }
+      if (characterId.isNotEmpty && cardIds.contains(characterId)) continue;
       unbound.add(id);
     }
     if (unbound.isEmpty) return 0;
@@ -487,7 +494,8 @@ class CharacterService {
 
     switch (mode) {
       case CharacterImportMode.autoCluster:
-        final clusters = clusterSessions(
+        // v0.4.59：聚类是 O(n²)，放到后台 isolate 跑；算法/结果不变，UI 不再卡死。
+        final clusters = await clusterSessionsInBackground(
           previews,
           threshold: threshold,
           onProgress: onClusterProgress,
@@ -613,14 +621,16 @@ class CharacterService {
 
   /// 还没绑定（或绑到已删卡）的会话 id；导入后建卡/绑卡用。
   Future<List<String>> unboundSessionIds() async {
+    // v0.4.59：一次取全部 card id，避免每个会话一次 `characterById`（N+1）。
+    final cardIds = <String>{
+      for (final card in await db.allCharacters()) card.id,
+    };
     final ids = <String>[];
     for (final session in await db.allSessions()) {
       final characterId = (session.characterId ?? '').trim();
-      if (characterId.isEmpty) {
+      if (characterId.isEmpty || !cardIds.contains(characterId)) {
         ids.add(session.id);
-        continue;
       }
-      if (await db.characterById(characterId) == null) ids.add(session.id);
     }
     return ids;
   }
