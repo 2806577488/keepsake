@@ -43,24 +43,96 @@ const List<String> kEntityFactKinds = <String>[
 
 /// 敬称（多字敬称可以剥离；单字「姐/哥」是代号的一部分，保留）。
 const List<String> _honorifics = <String>[
-  '先生', '女士', '老师', '阿姨', '叔叔', '伯伯', '婶婶', '大姐', '大哥', '哥', '姐',
+  '先生',
+  '女士',
+  '老师',
+  '阿姨',
+  '叔叔',
+  '伯伯',
+  '婶婶',
+  '大姐',
+  '大哥',
+  '哥',
+  '姐',
 ];
 
 /// 明显不是名字的词。
 const Set<String> _notNames = <String>{
   '今天', '明天', '昨天', '上午', '下午', '晚上', '这个', '那个', '现在', '刚才',
   '情况', '问题', '时候', '样子', '地方', '东西', '病历', '处方', '复诊', '随访',
+  // v0.4.59：`项目维护`/`项目测试` 这类不是项目名，是「对项目做的事」。
+  '维护', '开发', '测试', '上线', '优化', '重构', '部署', '运营', '计划', '需求',
+  '设计', '实现', '进度', '管理', '方案', '文档', '代码',
 };
 
 /// 量词 / 代词 / 虚词 / 通用称呼：**一律不许当对象名**
 /// （对齐 dsh-brain v2.3.1 的 `BAD_NAMES`；`这位大姐`/`一个阿姨`/`项目一起做` 就靠它拦掉）。
 const Set<String> _badNames = <String>{
-  '一个', '一位', '这位', '那位', '各位', '每个', '某个', '一起', '一些', '这些', '那些',
-  '我们', '你们', '他们', '她们', '它们', '这个', '那个', '这里', '那里', '现在', '今天',
-  '明天', '昨天', '时候', '问题', '情况', '东西', '地方', '样子', '不是', '没有', '什么',
-  '怎么', '为何', '因为', '所以', '但是', '如果', '已经', '还是', '就是', '可以', '应该',
-  '需要', '觉得', '知道', '看到', '听到', '上次', '下次', '这次', '那次', '朋友', '大夫',
-  '医生', '护士', '老师', '阿姨', '叔叔', '大姐', '大哥', '对方', '自己', '别人',
+  '一个',
+  '一位',
+  '这位',
+  '那位',
+  '各位',
+  '每个',
+  '某个',
+  '一起',
+  '一些',
+  '这些',
+  '那些',
+  '我们',
+  '你们',
+  '他们',
+  '她们',
+  '它们',
+  '这个',
+  '那个',
+  '这里',
+  '那里',
+  '现在',
+  '今天',
+  '明天',
+  '昨天',
+  '时候',
+  '问题',
+  '情况',
+  '东西',
+  '地方',
+  '样子',
+  '不是',
+  '没有',
+  '什么',
+  '怎么',
+  '为何',
+  '因为',
+  '所以',
+  '但是',
+  '如果',
+  '已经',
+  '还是',
+  '就是',
+  '可以',
+  '应该',
+  '需要',
+  '觉得',
+  '知道',
+  '看到',
+  '听到',
+  '上次',
+  '下次',
+  '这次',
+  '那次',
+  '朋友',
+  '大夫',
+  '医生',
+  '护士',
+  '老师',
+  '阿姨',
+  '叔叔',
+  '大姐',
+  '大哥',
+  '对方',
+  '自己',
+  '别人',
 };
 
 /// 首字是数量/指示字的候选一律丢弃（`一个`/`这位`/`多少`…）。
@@ -68,7 +140,9 @@ const String _quantityHeadChars = '一二三四五六七八九十几每各某这
 
 /// 名字里不该出现的常用字（动词/代词/虚词）。
 const String _stopNameChars =
-    '的了在是我你他她它们这那今明昨上下上来去说问讲要会能想把被给和与就都也很还不没个之其所以因为但如果已经过着到从对为以时候情况问题复诊随访';
+    '的了在是我你他她它们这那今明昨上下上来去说问讲要会能想把被给和与就都也很还不没个之其所以因为但如果已经过着到从对为以时候情况问题复诊随访'
+    // v0.4.59：`项目页看看` 会被截成「页看」；「页」不是任何对象名的字。
+    '页';
 
 /// 常见姓氏（只用于 2 字以上名字的首字校验）。
 const String _surnames =
@@ -76,8 +150,26 @@ const String _surnames =
 
 /// 复姓（3 字名只在这些前缀下启用）。
 const List<String> _compoundSurnames = <String>[
-  '欧阳', '司马', '诸葛', '上官', '东方', '独孤', '南宫', '西门', '夏侯', '皇甫',
-  '尉迟', '公孙', '长孙', '宇文', '司徒', '令狐', '慕容', '端木', '百里', '东郭',
+  '欧阳',
+  '司马',
+  '诸葛',
+  '上官',
+  '东方',
+  '独孤',
+  '南宫',
+  '西门',
+  '夏侯',
+  '皇甫',
+  '尉迟',
+  '公孙',
+  '长孙',
+  '宇文',
+  '司徒',
+  '令狐',
+  '慕容',
+  '端木',
+  '百里',
+  '东郭',
 ];
 
 /// 名字长度上限（汉字/字母都算一个字符）。
@@ -93,11 +185,60 @@ const int _maxNameChars = 12;
 /// 识别。这里只用通用症状词，不绑定任何科室；设置页可以追加/覆盖（见
 /// `BrainConfig.caseSymptomTerms` 与 `parseCaseSymptomTerms`）。
 const List<String> kCaseSymptomTerms = <String>[
-  '头晕', '头痛', '头疼', '偏头痛', '眩晕', '咳嗽', '咳痰', '发烧', '发热', '低烧', '高烧',
-  '咽痛', '嗓子疼', '鼻塞', '流鼻涕', '胃胀', '胃痛', '腹胀', '腹痛', '腹泻', '便秘',
-  '恶心', '呕吐', '反酸', '烧心', '食欲不振', '失眠', '多梦', '嗜睡', '乏力', '疲劳',
-  '胸闷', '心悸', '心慌', '气短', '气喘', '腰痛', '腿麻', '关节痛', '水肿', '口干', '口苦',
-  '盗汗', '怕冷', '出汗', '皮疹', '瘙痒', '过敏', '月经', '痛经', '白带', '尿频', '尿痛', '便血',
+  '头晕',
+  '头痛',
+  '头疼',
+  '偏头痛',
+  '眩晕',
+  '咳嗽',
+  '咳痰',
+  '发烧',
+  '发热',
+  '低烧',
+  '高烧',
+  '咽痛',
+  '嗓子疼',
+  '鼻塞',
+  '流鼻涕',
+  '胃胀',
+  '胃痛',
+  '腹胀',
+  '腹痛',
+  '腹泻',
+  '便秘',
+  '恶心',
+  '呕吐',
+  '反酸',
+  '烧心',
+  '食欲不振',
+  '失眠',
+  '多梦',
+  '嗜睡',
+  '乏力',
+  '疲劳',
+  '胸闷',
+  '心悸',
+  '心慌',
+  '气短',
+  '气喘',
+  '腰痛',
+  '腿麻',
+  '关节痛',
+  '水肿',
+  '口干',
+  '口苦',
+  '盗汗',
+  '怕冷',
+  '出汗',
+  '皮疹',
+  '瘙痒',
+  '过敏',
+  '月经',
+  '痛经',
+  '白带',
+  '尿频',
+  '尿痛',
+  '便血',
 ];
 
 /// 患者语境词（出现这些才算「在说某个患者」，而不是用户自己）。
@@ -175,7 +316,6 @@ List<String> parseCaseSymptomTerms(String? raw) {
   }
   return parts.isEmpty ? kCaseSymptomTerms : List<String>.unmodifiable(parts);
 }
-
 
 /// 把文本压成一行（用于事实/片段展示）。
 String flattenText(String? text, {int maxChars = 120}) {
@@ -301,14 +441,18 @@ List<EntityCandidate> extractEntityCandidates(String text) {
     final kind = kEntityKindByPrefix[match.group(1)] ?? 'person';
     final requireSurname =
         kind == 'patient' || kind == 'client' || kind == 'person';
-    final name = pickEntityName(match.group(2) ?? '', requireSurname: requireSurname);
+    final name = pickEntityName(
+      match.group(2) ?? '',
+      requireSurname: requireSurname,
+    );
     if (name.isNotEmpty) add(kind, name);
   }
 
   // 2) 敬称后缀：张三先生 / 李姐（前缀已抓到的会去重）
   const prefixChars = '患者病人号客户来访案主项目宠物';
-  final suffixPattern =
-      RegExp(r'([\u4e00-\u9fa5]{2,3})(先生|女士|老师|阿姨|叔叔|伯伯|婶婶|大姐|大哥)');
+  final suffixPattern = RegExp(
+    r'([\u4e00-\u9fa5]{2,3})(先生|女士|老师|阿姨|叔叔|伯伯|婶婶|大姐|大哥)',
+  );
   for (final match in suffixPattern.allMatches(source)) {
     final candidate = match.group(1) ?? '';
     if (candidate.isEmpty) continue;
@@ -403,9 +547,17 @@ String _shortDate(String? at) {
 }
 
 /// 结构化要点里属于「通用/内部」的 kind 不显示标签（这些不是字段）。
-const Set<String> _genericFactKinds = <String>{'备注', 'note', 'mention', '其他', '其它', ''};
+const Set<String> _genericFactKinds = <String>{
+  '备注',
+  'note',
+  'mention',
+  '其他',
+  '其它',
+  '',
+};
 
-String _factLabelOf(String kind) => _genericFactKinds.contains(kind.trim()) ? '' : kind.trim();
+String _factLabelOf(String kind) =>
+    _genericFactKinds.contains(kind.trim()) ? '' : kind.trim();
 
 /// 渲染「当前对象」注入段（纯函数）。
 ///
@@ -488,11 +640,7 @@ class ExtractTurn {
   List<ExtractTurn> turns = const <ExtractTurn>[],
   List<String> names = const <String>[],
 }) {
-  final body = <String>[
-    '已知对象：${names.join('、')}',
-    '',
-    '对话：',
-  ];
+  final body = <String>['已知对象：${names.join('、')}', '', '对话：'];
   final take = turns.take(12).toList(growable: false);
   for (var index = 0; index < take.length; index++) {
     body.add(
@@ -518,6 +666,7 @@ class ExtractedEntity {
   final String name;
   final List<ExtractedFact> facts;
 }
+
 /// 解析模型返回的抽取 JSON（失败返回空列表，绝不抛）。
 List<ExtractedEntity> parseEntityExtraction(String? text) {
   final raw = (text ?? '').replaceAll(RegExp(r'```[a-zA-Z]*\n?'), '');
@@ -545,7 +694,10 @@ List<ExtractedEntity> parseEntityExtraction(String? text) {
       if (fact is! Map) continue;
       final kindRaw = (fact['kind'] ?? '').toString().trim();
       final kind = kEntityFactKinds.contains(kindRaw) ? kindRaw : '备注';
-      final factText = flattenText((fact['text'] ?? '').toString(), maxChars: 120);
+      final factText = flattenText(
+        (fact['text'] ?? '').toString(),
+        maxChars: 120,
+      );
       if (factText.isEmpty) continue;
       facts.add(ExtractedFact(kind: kind, text: factText));
       if (facts.length >= 8) break;

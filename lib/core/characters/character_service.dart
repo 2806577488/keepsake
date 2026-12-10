@@ -34,9 +34,13 @@ const String kCharacterSourceImport = 'import';
 const String kCharacterSourceDefault = 'default';
 
 /// 默认人设模板（`{name}` 换成角色名；不写死具体性格，留给用户改）。
-String defaultCharacterPrompt(String name, {List<String> topicTerms = const <String>[]}) {
+String defaultCharacterPrompt(
+  String name, {
+  List<String> topicTerms = const <String>[],
+}) {
   final who = name.trim().isEmpty ? kDefaultCharacterName : name.trim();
-  final base = '你是「$who」，和用户长期聊天。'
+  final base =
+      '你是「$who」，和用户长期聊天。'
       '保持这个身份的说话方式、性格和边界；'
       '不要自称 AI 模型，也不要把别的角色的经历和记忆混进来。';
   final terms = topicTerms.take(3).join('、');
@@ -51,7 +55,10 @@ String defaultCharacterPrompt(String name, {List<String> topicTerms = const <Str
 /// 都开出来了」），拿它当角色名会让整个角色卡列表变成句子墙。
 /// 规则：清洗 → 像名字才用（≤12 字、不是问句/陈述句、不是占位词）→ 否则退话题词 →
 /// 再否则用「未命名角色」。宁可用占位名，也不要造一个假人名。
-String characterNameFor(String? raw, {List<String> topicTerms = const <String>[]}) {
+String characterNameFor(
+  String? raw, {
+  List<String> topicTerms = const <String>[],
+}) {
   final cleaned = _cleanRawName(raw);
   if (cleaned.isNotEmpty && _looksLikeName(cleaned)) return cleaned;
   final terms = <String>[
@@ -77,7 +84,9 @@ String sanitizeManualName(String? raw) {
 String characterPromptSection(String? prompt, {int maxChars = 1200}) {
   final text = (prompt ?? '').trim();
   if (text.isEmpty) return '';
-  final value = text.length <= maxChars ? text : '${text.substring(0, maxChars - 1)}…';
+  final value = text.length <= maxChars
+      ? text
+      : '${text.substring(0, maxChars - 1)}…';
   return '【角色设定】\n$value';
 }
 
@@ -121,7 +130,11 @@ bool _looksLikeName(String value) {
   // 陈述/疑问句：含句内标点，或以疑问尾字结尾，或含疑问词
   if (RegExp(r'[。！？!?，,；;：:]').hasMatch(value)) return false;
   if (RegExp(r'[吗呢吧么]$').hasMatch(value)) return false;
-  if (RegExp(r'(怎么|为什么|哪个|哪些|多少|是不是|能不能|要不要)').hasMatch(value)) {
+  // v0.4.59：疑问/指代句不配当角色名（`这是啥` 之前会被当成名字）。
+  if (RegExp(r'(啥|谁|哪|什么|怎么|为什么|如何|多少|多久|是不是|能不能|要不要)').hasMatch(value)) {
+    return false;
+  }
+  if (RegExp(r'^(这是|那是|我是|你是|他是|她是|它是)').hasMatch(value)) {
     return false;
   }
   return true;
@@ -183,7 +196,8 @@ class CharacterSummary {
   final CharacterRow card;
   final int sessionCount;
 
-  String get name => card.name.trim().isEmpty ? kDefaultCharacterName : card.name;
+  String get name =>
+      card.name.trim().isEmpty ? kDefaultCharacterName : card.name;
 
   String get emoji =>
       card.emoji.trim().isEmpty ? kDefaultCharacterEmoji : card.emoji;
@@ -230,7 +244,9 @@ class CharacterService {
       final card = await db.createCharacter(
         name: cardName,
         prompt: defaultCharacterPrompt(cardName),
-        description: (description ?? '').trim().isEmpty ? null : description!.trim(),
+        description: (description ?? '').trim().isEmpty
+            ? null
+            : description!.trim(),
         emoji: kDefaultCharacterEmoji,
         source: source,
       );
@@ -267,7 +283,8 @@ class CharacterService {
   Future<CharacterRow> _sharedDefaultCard() async {
     final cards = await db.allCharacters();
     for (final card in cards) {
-      if (card.source == kCharacterSourceDefault && card.prompt.trim().isEmpty) {
+      if (card.source == kCharacterSourceDefault &&
+          card.prompt.trim().isEmpty) {
         return card;
       }
     }
@@ -303,8 +320,12 @@ class CharacterService {
       prompt: (prompt ?? '').trim().isEmpty
           ? defaultCharacterPrompt(cardName)
           : prompt!.trim(),
-      description: (description ?? '').trim().isEmpty ? null : description!.trim(),
-      emoji: (emoji ?? '').trim().isEmpty ? kDefaultCharacterEmoji : emoji!.trim(),
+      description: (description ?? '').trim().isEmpty
+          ? null
+          : description!.trim(),
+      emoji: (emoji ?? '').trim().isEmpty
+          ? kDefaultCharacterEmoji
+          : emoji!.trim(),
       source: kCharacterSourceManual,
     );
   }
@@ -315,14 +336,13 @@ class CharacterService {
     String? prompt,
     String? description,
     String? emoji,
-  }) =>
-      db.updateCharacter(
-        id,
-        name: (name ?? '').trim().isEmpty ? null : name!.trim(),
-        prompt: prompt,
-        description: description,
-        emoji: (emoji ?? '').trim().isEmpty ? null : emoji!.trim(),
-      );
+  }) => db.updateCharacter(
+    id,
+    name: (name ?? '').trim().isEmpty ? null : name!.trim(),
+    prompt: prompt,
+    description: description,
+    emoji: (emoji ?? '').trim().isEmpty ? null : emoji!.trim(),
+  );
 
   Future<String?> labelOfSession(String sessionId) async {
     final session = await db.sessionById(sessionId);
@@ -331,8 +351,12 @@ class CharacterService {
     final card = await db.characterById(id);
     // 展示用：存了什么就显示什么（v0.4.33 之前建的老卡可能是长句子，
     // 这里不再偷偷改名——改名是用户的事）。
-    final name = card == null ? '' : (card.name.trim().isEmpty ? kDefaultCharacterName : card.name.trim());
-    return card == null ? null : '${card.emoji.trim().isEmpty ? kDefaultCharacterEmoji : card.emoji} $name';
+    final name = card == null
+        ? ''
+        : (card.name.trim().isEmpty ? kDefaultCharacterName : card.name.trim());
+    return card == null
+        ? null
+        : '${card.emoji.trim().isEmpty ? kDefaultCharacterEmoji : card.emoji} $name';
   }
 
   Future<String?> nameOfSession(String sessionId) async {
@@ -345,7 +369,10 @@ class CharacterService {
   }
 
   /// 把会话移到指定角色（设置页「把某会话移到另一张卡」）。
-  Future<void> moveSessionToCharacter(String sessionId, String characterId) async {
+  Future<void> moveSessionToCharacter(
+    String sessionId,
+    String characterId,
+  ) async {
     await db.setSessionCharacter(sessionId, characterId);
     await db.updateCharacter(characterId);
   }
@@ -362,20 +389,26 @@ class CharacterService {
     for (final id in sessionIds) {
       final session = await db.sessionById(id);
       if (session == null) continue;
-      final userRows = await (db.select(db.messages)
-            ..where((t) => t.sessionId.equals(id) & t.role.equals('user'))
-            ..orderBy(<OrderingTerm Function(Messages)>[
-              (t) => OrderingTerm(expression: t.index, mode: OrderingMode.asc),
-            ])
-            ..limit(kClusterUserMessageLimit))
-          .get();
-      final assistantRow = await (db.select(db.messages)
-            ..where((t) => t.sessionId.equals(id) & t.role.equals('assistant'))
-            ..orderBy(<OrderingTerm Function(Messages)>[
-              (t) => OrderingTerm(expression: t.index, mode: OrderingMode.asc),
-            ])
-            ..limit(1))
-          .getSingleOrNull();
+      final userRows =
+          await (db.select(db.messages)
+                ..where((t) => t.sessionId.equals(id) & t.role.equals('user'))
+                ..orderBy(<OrderingTerm Function(Messages)>[
+                  (t) =>
+                      OrderingTerm(expression: t.index, mode: OrderingMode.asc),
+                ])
+                ..limit(kClusterUserMessageLimit))
+              .get();
+      final assistantRow =
+          await (db.select(db.messages)
+                ..where(
+                  (t) => t.sessionId.equals(id) & t.role.equals('assistant'),
+                )
+                ..orderBy(<OrderingTerm Function(Messages)>[
+                  (t) =>
+                      OrderingTerm(expression: t.index, mode: OrderingMode.asc),
+                ])
+                ..limit(1))
+              .getSingleOrNull();
       previews.add(
         SessionPreview(
           sessionId: id,
@@ -383,8 +416,9 @@ class CharacterService {
           userTexts: <String>[
             for (final row in userRows) BrainStore.messageText(row.content),
           ].where((text) => text.isNotEmpty).toList(growable: false),
-          assistantText:
-              assistantRow == null ? '' : BrainStore.messageText(assistantRow.content),
+          assistantText: assistantRow == null
+              ? ''
+              : BrainStore.messageText(assistantRow.content),
           messageCount: session.messageCount,
         ),
       );
@@ -489,7 +523,9 @@ class CharacterService {
   }
 
   /// 全局重跑一次聚类：把**所有还没绑角色**的老会话按话题补卡。
-  Future<int> backfillUnboundSessions({double threshold = kClusterThreshold}) async {
+  Future<int> backfillUnboundSessions({
+    double threshold = kClusterThreshold,
+  }) async {
     final rows = await db.allSessions();
     final ids = <String>[
       for (final row in rows)
@@ -509,6 +545,8 @@ class CharacterService {
       byCharacter.putIfAbsent(id, () => <Session>[]).add(session);
     }
     var renamed = 0;
+    // v0.4.59：之前每张通用卡都直接改成「角色」，几十张卡重名；这里统一去重。
+    final usedNames = <String>{for (final card in cards) card.name.trim()};
     for (final card in cards) {
       if (!isGenericCardTitle(card.name)) continue;
       var next = '';
@@ -520,7 +558,10 @@ class CharacterService {
         }
       }
       if (next.isEmpty) next = '角色';
-      await db.updateCharacter(card.id, name: next);
+      usedNames.remove(card.name.trim());
+      final unique = _uniqueCharacterName(next, usedNames);
+      usedNames.add(unique);
+      await db.updateCharacter(card.id, name: unique);
       renamed++;
     }
     return renamed;
@@ -539,7 +580,10 @@ class CharacterService {
     if (source == null) return;
 
     // 记忆层：事实合并去重、episode/情绪/人格迁移。
-    await _brain.mergeIntoCharacter(fromCharacterId: fromId, toCharacterId: toId);
+    await _brain.mergeIntoCharacter(
+      fromCharacterId: fromId,
+      toCharacterId: toId,
+    );
 
     // 会话改绑 + 删除源卡（deleteCharacter 会先把指向它的会话解绑）。
     final sessionIds = await db.sessionIdsOfCharacter(fromId);
@@ -554,10 +598,7 @@ class CharacterService {
   /// [deleteSessions] 为 true 时连同它的会话一起删；false 时只解绑会话
   /// （会话回到「未绑定」，下次打开会按需建默认卡）。
   /// 两种方式都会清掉这个角色的记忆/情绪/人格（只影响这一个角色）。
-  Future<void> deleteCharacter(
-    String id, {
-    bool deleteSessions = false,
-  }) async {
+  Future<void> deleteCharacter(String id, {bool deleteSessions = false}) async {
     if (id.isEmpty) return;
     final sessionIds = await db.sessionIdsOfCharacter(id);
     if (deleteSessions) {

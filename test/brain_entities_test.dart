@@ -80,6 +80,16 @@ void main() {
     test('时间词不会被当人名', () {
       expect(extractEntityCandidates('患者今天来了').isEmpty, true);
     });
+
+    test('「项目页…」「项目维护」不是项目名（v0.4.59）', () {
+      expect(extractEntityCandidates('打开任意项目页看看').isEmpty, true);
+      expect(extractEntityCandidates('电脑上打开同一个项目页试试').isEmpty, true);
+      expect(extractEntityCandidates('项目页崩了').isEmpty, true);
+      expect(extractEntityCandidates('项目维护').isEmpty, true);
+      expect(extractEntityCandidates('项目测试').isEmpty, true);
+      // 合法项目名仍然要抽得出来。
+      expect(extractEntityCandidates('项目留声下个月上线').first.name, '留声');
+    });
   });
 
   group('名字归一化与类型标签', () {
@@ -110,9 +120,7 @@ void main() {
             facts: <EntityFactView>[
               EntityFactView(kind: '主诉', text: '咳嗽三天，夜间加重'),
             ],
-            turns: <EntityTurnView>[
-              EntityTurnView(text: '张三复诊，咳嗽好转'),
-            ],
+            turns: <EntityTurnView>[EntityTurnView(text: '张三复诊，咳嗽好转')],
           ),
         ],
         related: const <EntityRelatedView>[
@@ -127,25 +135,23 @@ void main() {
 
     test('空的当前对象整块跳过', () {
       // 既没有要点也没有轮次：不输出空的【当前对象】，避免「有名无实」的块。
-      final text = renderEntitySection(
-        const <EntityProfileView>[EntityProfileView(name: '张三', kindLabel: '患者')],
-      );
+      final text = renderEntitySection(const <EntityProfileView>[
+        EntityProfileView(name: '张三', kindLabel: '患者'),
+      ]);
       expect(text, '');
     });
 
     test('要点带类型标签，通用 kind 不带', () {
-      final text = renderEntitySection(
-        const <EntityProfileView>[
-          EntityProfileView(
-            name: '张三',
-            kindLabel: '患者',
-            facts: <EntityFactView>[
-              EntityFactView(kind: '主诉', text: '咳嗽三天'),
-              EntityFactView(kind: '备注', text: '复诊时带片子'),
-            ],
-          ),
-        ],
-      );
+      final text = renderEntitySection(const <EntityProfileView>[
+        EntityProfileView(
+          name: '张三',
+          kindLabel: '患者',
+          facts: <EntityFactView>[
+            EntityFactView(kind: '主诉', text: '咳嗽三天'),
+            EntityFactView(kind: '备注', text: '复诊时带片子'),
+          ],
+        ),
+      ]);
       expect(text.contains('- [主诉] '), true);
       expect(text.contains('- [备注] '), false);
       expect(text.contains('复诊时带片子'), true);

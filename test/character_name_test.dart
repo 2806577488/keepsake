@@ -25,6 +25,10 @@ void main() {
       expect(characterNameFor('今天吃什么？'), kDefaultCharacterName);
       expect(characterNameFor('这个怎么看'), kDefaultCharacterName);
       expect(characterNameFor('是不是要复诊'), kDefaultCharacterName);
+      // v0.4.59：`这是啥？` 之前会被当成角色名。
+      expect(characterNameFor('这是啥？'), kDefaultCharacterName);
+      expect(characterNameFor('这是啥'), kDefaultCharacterName);
+      expect(characterNameFor('那是什么'), kDefaultCharacterName);
     });
 
     test('占位标题不当作人名', () {
@@ -97,9 +101,15 @@ void main() {
 
     test('名字是句子的老卡 → 清；正常名字 → 留', () {
       const badName = '妈的现在的中医熟地24g都开出来了';
-      expect(shouldClearAutoPrompt(badName, defaultCharacterPrompt(badName)), true);
+      expect(
+        shouldClearAutoPrompt(badName, defaultCharacterPrompt(badName)),
+        true,
+      );
       const goodName = '小林';
-      expect(shouldClearAutoPrompt(goodName, defaultCharacterPrompt(goodName)), false);
+      expect(
+        shouldClearAutoPrompt(goodName, defaultCharacterPrompt(goodName)),
+        false,
+      );
       // 用户改过的文本一律不动
       expect(shouldClearAutoPrompt(badName, '我自己写的'), false);
     });
