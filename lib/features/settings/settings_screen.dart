@@ -42,6 +42,7 @@ import 'package:keepsake/core/search/search_config.dart';
 import 'package:keepsake/core/skins.dart' show Skin, keepsakeSkins, skinById;
 import 'package:keepsake/core/theme.dart'
     show KeepsakeSkinColors, KeepsakeTheme;
+import 'package:keepsake/core/ui/dialog_multiline_field.dart';
 import 'package:keepsake/core/update/update_service.dart';
 import 'package:keepsake/features/settings/export_tile.dart';
 import 'package:keepsake/features/story/story_settings_tile.dart';
@@ -81,18 +82,14 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
         final s = KeepsakeSkinColors.of(dialogContext);
         return AlertDialog(
           shape: RoundedRectangleBorder(borderRadius: s.rSheet),
+          // v0.4.62：键盘弹起时弹层整体可滚，输入框固定高度内部滚动。
+          scrollable: true,
           title: const Text('系统提示词'),
           content: SizedBox(
             width: _dialogWidth(dialogContext),
-            child: TextField(
+            child: DialogMultilineField(
               controller: controller,
-              autofocus: true,
-              minLines: 4,
-              maxLines: 10,
-              decoration: const InputDecoration(
-                hintText: '留空则使用默认提示词',
-                border: OutlineInputBorder(),
-              ),
+              hintText: '留空则使用默认提示词',
             ),
           ),
           actions: [
@@ -142,6 +139,8 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
         final s = KeepsakeSkinColors.of(dialogContext);
         return AlertDialog(
           shape: RoundedRectangleBorder(borderRadius: s.rSheet),
+          // v0.4.62：键盘弹起时弹层整体可滚，输入框固定高度内部滚动。
+          scrollable: true,
           title: const Text('专业规范'),
           content: SizedBox(
             width: _dialogWidth(dialogContext),
@@ -155,16 +154,7 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
                   style: Theme.of(dialogContext).textTheme.bodySmall,
                 ),
                 const SizedBox(height: 10),
-                TextField(
-                  controller: controller,
-                  autofocus: true,
-                  minLines: 6,
-                  maxLines: 10,
-                  decoration: const InputDecoration(
-                    hintText: '每行一条',
-                    border: OutlineInputBorder(),
-                  ),
-                ),
+                DialogMultilineField(controller: controller, hintText: '每行一条'),
                 const SizedBox(height: 8),
                 Text(
                   '示例：\n'
