@@ -1,6 +1,7 @@
 import 'dart:io';
 
 import 'package:flutter_test/flutter_test.dart';
+import 'package:keepsake/core/story/story_extract_trigger.dart';
 import 'package:keepsake/core/story/story_extraction_service.dart';
 import 'package:keepsake/core/story/story_extractor.dart';
 import 'package:keepsake/core/story/story_store.dart';
@@ -81,7 +82,7 @@ void main() {
       storyId: storyId,
       assistantText: '正文',
       castName: '小齿',
-      extract: () async {
+      extract: (String material) async {
         extractCalls += 1;
         return sampleExtraction();
       },
@@ -101,7 +102,7 @@ void main() {
       assistantText: '正文',
       castName: '小齿',
       everyNRounds: 0,
-      extract: () async {
+      extract: (String material) async {
         extractCalls += 1;
         return sampleExtraction();
       },
@@ -121,7 +122,7 @@ void main() {
       assistantText: '正文',
       castName: '小齿',
       everyNRounds: 5,
-      extract: () async {
+      extract: (String material) async {
         extractCalls += 1;
         return sampleExtraction();
       },
@@ -142,7 +143,7 @@ void main() {
       assistantText: '正文',
       castName: '小齿',
       everyNRounds: 5,
-      extract: () async {
+      extract: (String material) async {
         extractCalls += 1;
         return sampleExtraction();
       },
@@ -160,7 +161,7 @@ void main() {
       assistantText: '正文',
       castName: '小齿',
       everyNRounds: 5,
-      extract: () async {
+      extract: (String material) async {
         extractCalls += 1;
         return sampleExtraction();
       },
@@ -184,7 +185,7 @@ void main() {
       assistantText: '正文',
       castName: '小齿',
       everyNRounds: 5,
-      extract: () async => throw StateError('network down'),
+      extract: (String material) async => throw StateError('network down'),
     );
     expect(outcome.attempted, isTrue);
     expect(outcome.error, contains('network down'));
@@ -205,7 +206,8 @@ void main() {
       assistantText: '正文',
       castName: '小齿',
       everyNRounds: 5,
-      extract: () async => const StoryExtraction(error: 'timeout'),
+      extract: (String material) async =>
+          const StoryExtraction(error: 'timeout'),
     );
     expect(outcome.attempted, isTrue);
     expect(outcome.added, 0);
@@ -227,7 +229,7 @@ void main() {
         assistantText: '正文',
         castName: '小齿',
         everyNRounds: 5,
-        extract: () async => sampleExtraction(),
+        extract: (String material) async => sampleExtraction(),
       );
       await addNarrativeTurns('s1', 5);
     }
@@ -243,7 +245,7 @@ void main() {
       assistantText: '正文',
       castName: '小齿',
       everyNRounds: 5,
-      extract: () async => sampleExtraction(),
+      extract: (String material) async => sampleExtraction(),
     );
     final List<StoryPendingCandidate> pending = await store.pendingOf(storyId);
     final StoryPendingCandidate belief = pending.firstWhere(
@@ -268,16 +270,16 @@ void main() {
       assistantText: '正文',
       castName: '小齿',
       everyNRounds: 5,
-      extract: () async => sampleExtraction(),
+      extract: (String material) async => sampleExtraction(),
     );
     final StoryPendingCandidate vocab = (await store.pendingOf(storyId))
         .firstWhere((StoryPendingCandidate row) => !row.isBelief);
     expect(await store.approvePending(vocab.id), isTrue);
     final StorySnapshot snapshot = await store.load();
     expect(
-      snapshot.approvedVocabularyOf('char-moon').map(
-        (WenyouVocabulary entry) => entry.term,
-      ),
+      snapshot
+          .approvedVocabularyOf('char-moon')
+          .map((WenyouVocabulary entry) => entry.term),
       contains('山坡上的石头'),
     );
   });
@@ -291,7 +293,7 @@ void main() {
       assistantText: '正文',
       castName: '小齿',
       everyNRounds: 5,
-      extract: () async => sampleExtraction(),
+      extract: (String material) async => sampleExtraction(),
     );
     final List<StoryPendingCandidate> pending = await store.pendingOf(storyId);
     expect(await store.rejectPending(pending.first.id), isTrue);
@@ -310,7 +312,7 @@ void main() {
       assistantText: '正文',
       castName: '小齿',
       everyNRounds: 5,
-      extract: () async => sampleExtraction(),
+      extract: (String material) async => sampleExtraction(),
     );
     final StoryStore reopened = StoryStore(
       enabled: true,
@@ -318,6 +320,143 @@ void main() {
       clock: () => DateTime.utc(2026, 12, 10, 12),
     );
     expect(await reopened.pendingOf(storyId), hasLength(2));
+  });
+
+  // ---------------------------------------------------------------------
+  // 自适应触发（story_extract_trigger.dart）
+  // ---------------------------------------------------------------------
+
+  const String familiar =
+      '她把那块石头搬回山坡，说石头想回到地面，石头自己知道路。'
+      '她把那块石头搬回山坡，说石头想回到地面，石头自己知道路。'
+      '她把那块石头搬回山坡，说石头想回到地面，石头自己知道路。';
+  const String novel =
+      '她盯着墙上的裂缝，说那是山神留下的指印，指印会自己长成一条河。'
+      '河底沉着去年的雪，雪里埋着她没说完的名字，名字一喊就会醒。'
+      '她觉得河会记得这些事。';
+
+  test('自适应：间隔不足不抽，recordSkipped 记录原因', () async {
+    var calls = 0;
+    final StoryExtractionOutcome outcome = await maybeExtractStoryVoice(
+      store: store,
+      sessionId: 's1',
+      storyId: storyId,
+      assistantText: novel,
+      castName: '小齿',
+      everyNRounds: 5,
+      policy: StoryExtractPolicy.adaptive,
+      turnsSinceLastExtraction: const <String>[novel],
+      recordSkipped: true,
+      extract: (String material) async {
+        calls += 1;
+        return sampleExtraction();
+      },
+    );
+    expect(calls, 0);
+    expect(outcome.attempted, isFalse);
+    expect(outcome.skippedReason, kStoryExtractReasonTooSoon);
+    final List<StoryEvent> events = await store.events(limit: 10);
+    expect(
+      events.any(
+        (StoryEvent event) => event.kind == 'story-extraction-skipped',
+      ),
+      isTrue,
+    );
+  });
+
+  test('自适应：新信息触发，材料合并自上次抽取以来的轮次', () async {
+    String? material;
+    final StoryExtractionOutcome outcome = await maybeExtractStoryVoice(
+      store: store,
+      sessionId: 's1',
+      storyId: storyId,
+      assistantText: novel,
+      castName: '小齿',
+      everyNRounds: 5,
+      policy: StoryExtractPolicy.adaptive,
+      turnsSinceLastExtraction: const <String>[familiar, novel],
+      extract: (String value) async {
+        material = value;
+        return sampleExtraction();
+      },
+    );
+    expect(outcome.attempted, isTrue);
+    expect(outcome.policy, StoryExtractPolicy.adaptive);
+    expect(outcome.skippedReason, isNull);
+    expect(material, isNotNull);
+    expect(material, contains('山神'));
+    expect(outcome.added, 2);
+    expect(outcome.materialTurns, greaterThanOrEqualTo(1));
+    expect(await store.pendingOf(storyId), hasLength(2));
+  });
+
+  test('自适应：复述自己（低新颖度）不调模型', () async {
+    var calls = 0;
+    final StoryExtractionOutcome outcome = await maybeExtractStoryVoice(
+      store: store,
+      sessionId: 's1',
+      storyId: storyId,
+      assistantText: familiar,
+      castName: '小齿',
+      everyNRounds: 5,
+      policy: StoryExtractPolicy.adaptive,
+      turnsSinceLastExtraction: const <String>[familiar, familiar],
+      recentAssistantTexts: const <String>[familiar],
+      extract: (String material) async {
+        calls += 1;
+        return sampleExtraction();
+      },
+    );
+    expect(calls, 0);
+    expect(outcome.attempted, isFalse);
+    expect(outcome.skippedReason, kStoryExtractReasonLowNovelty);
+  });
+
+  test('自适应：最长兜底间隔到了就抽（即使分数低）', () async {
+    var calls = 0;
+    final StoryExtractionOutcome outcome = await maybeExtractStoryVoice(
+      store: store,
+      sessionId: 's1',
+      storyId: storyId,
+      assistantText: familiar,
+      castName: '小齿',
+      everyNRounds: 5,
+      policy: StoryExtractPolicy.adaptive,
+      turnsSinceLastExtraction: const <String>[
+        familiar,
+        familiar,
+        familiar,
+        familiar,
+        familiar,
+      ],
+      recentAssistantTexts: const <String>[familiar],
+      extract: (String material) async {
+        calls += 1;
+        return sampleExtraction();
+      },
+    );
+    expect(calls, 1);
+    expect(outcome.attempted, isTrue);
+    expect(outcome.added, 2);
+  });
+
+  test('自适应：抽完后「自上次抽取以来」清零', () async {
+    await addNarrativeTurns('s1', 2);
+    await maybeExtractStoryVoice(
+      store: store,
+      sessionId: 's1',
+      storyId: storyId,
+      assistantText: novel,
+      castName: '小齿',
+      everyNRounds: 5,
+      policy: StoryExtractPolicy.adaptive,
+      turnsSinceLastExtraction: const <String>[familiar, novel],
+      extract: (String material) async => sampleExtraction(),
+    );
+    expect(await store.turnsSinceLastExtraction('s1'), 0);
+
+    await addNarrativeTurns('s1', 3);
+    expect(await store.turnsSinceLastExtraction('s1'), 3);
   });
 
   test('删文游数据后待批准清空（且不影响其它）', () async {
@@ -329,7 +468,7 @@ void main() {
       assistantText: '正文',
       castName: '小齿',
       everyNRounds: 5,
-      extract: () async => sampleExtraction(),
+      extract: (String material) async => sampleExtraction(),
     );
     await store.clearStoryData();
     expect(await store.pendingOf(storyId), isEmpty);

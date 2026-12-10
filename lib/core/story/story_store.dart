@@ -124,8 +124,9 @@ class StoryCastBinding {
   static StoryCastBinding? fromJson(Object? raw) {
     if (raw is! Map) return null;
     final storyId = (raw['story_id'] ?? raw['storyId'] ?? '').toString().trim();
-    final characterId =
-        (raw['character_id'] ?? raw['characterId'] ?? '').toString().trim();
+    final characterId = (raw['character_id'] ?? raw['characterId'] ?? '')
+        .toString()
+        .trim();
     if (storyId.isEmpty || characterId.isEmpty) return null;
     return StoryCastBinding(
       storyId: storyId,
@@ -164,8 +165,9 @@ class StoryObject {
 
   static StoryObject? fromJson(Object? raw) {
     if (raw is! Map) return null;
-    final characterId =
-        (raw['character_id'] ?? raw['characterId'] ?? '').toString().trim();
+    final characterId = (raw['character_id'] ?? raw['characterId'] ?? '')
+        .toString()
+        .trim();
     final name = (raw['name'] ?? '').toString().trim();
     if (characterId.isEmpty || name.isEmpty) return null;
     return StoryObject(
@@ -211,8 +213,9 @@ class StoryFelt {
 
   static StoryFelt? fromJson(Object? raw) {
     if (raw is! Map) return null;
-    final sessionId =
-        (raw['session_id'] ?? raw['sessionId'] ?? '').toString().trim();
+    final sessionId = (raw['session_id'] ?? raw['sessionId'] ?? '')
+        .toString()
+        .trim();
     final turnId = (raw['turn_id'] ?? raw['turnId'] ?? '').toString().trim();
     if (sessionId.isEmpty || turnId.isEmpty) return null;
     return StoryFelt(
@@ -411,10 +414,11 @@ class StorySnapshot {
   final List<StoryPendingCandidate> pending;
 
   /// 某剧情的待批准候选。
-  List<StoryPendingCandidate> pendingOf(String storyId) => <StoryPendingCandidate>[
-    for (final row in pending)
-      if (row.storyId == storyId) row,
-  ];
+  List<StoryPendingCandidate> pendingOf(String storyId) =>
+      <StoryPendingCandidate>[
+        for (final row in pending)
+          if (row.storyId == storyId) row,
+      ];
 
   bool get isEmpty => stories.isEmpty;
 
@@ -554,8 +558,9 @@ class _StoryData {
     final vocabulary = <({String characterId, WenyouVocabulary entry})>[];
     for (final row in listOf(raw['vocabulary'])) {
       if (row is! Map) continue;
-      final characterId =
-          (row['character_id'] ?? row['characterId'] ?? '').toString().trim();
+      final characterId = (row['character_id'] ?? row['characterId'] ?? '')
+          .toString()
+          .trim();
       final entry = WenyouVocabulary.fromJson(row);
       if (characterId.isEmpty || entry == null) continue;
       vocabulary.add((characterId: characterId, entry: entry));
@@ -580,8 +585,7 @@ class _StoryData {
         ?.toString()
         .trim();
     return _StoryData(
-      currentStoryId:
-          (currentStoryId == null || currentStoryId.isEmpty)
+      currentStoryId: (currentStoryId == null || currentStoryId.isEmpty)
           ? null
           : currentStoryId,
       stories: listOf(raw['stories'])
@@ -970,10 +974,11 @@ class StoryStore {
       added += 1;
     }
     if (added == 0) return 0;
-    await _appendEventLocked(data, 'pending-candidates-added', <String, Object?>{
-      'storyId': storyId,
-      'added': added,
-    });
+    await _appendEventLocked(
+      data,
+      'pending-candidates-added',
+      <String, Object?>{'storyId': storyId, 'added': added},
+    );
     return await _flush(data) ? added : 0;
   }
 
@@ -997,22 +1002,30 @@ class StoryStore {
         narrative: true,
       );
       if (belief == null) {
-        await _appendEventLocked(data, 'pending-approve-failed', <String, Object?>{
-          'kind': row.kind,
-          'id': row.id,
-          'reason': 'invalid',
-        });
+        await _appendEventLocked(
+          data,
+          'pending-approve-failed',
+          <String, Object?>{
+            'kind': row.kind,
+            'id': row.id,
+            'reason': 'invalid',
+          },
+        );
         return false;
       }
       data.beliefs.add(belief);
     } else {
       final normalized = vocabularyTerm(row.term);
       if (normalized == null) {
-        await _appendEventLocked(data, 'pending-approve-failed', <String, Object?>{
-          'kind': row.kind,
-          'id': row.id,
-          'reason': 'invalid-term',
-        });
+        await _appendEventLocked(
+          data,
+          'pending-approve-failed',
+          <String, Object?>{
+            'kind': row.kind,
+            'id': row.id,
+            'reason': 'invalid-term',
+          },
+        );
         return false;
       }
       final exists = data.vocabulary.any(
@@ -1053,6 +1066,36 @@ class StoryStore {
       'storyId': row.storyId,
     });
     return _flush(data);
+  }
+
+  /// 本会话自上一次抽取以来落库的叙事轮数（自适应触发用）。
+  ///
+  /// 以「最后一次 story-extraction / story-extraction-failed 事件」为界；
+  /// 从未抽过时返回本会话全部叙事轮数。插件关时返回 0（不碰磁盘）。
+  Future<int> turnsSinceLastExtraction(String sessionId) async {
+    if (!enabled) return 0;
+    final data = await _ensureLoaded();
+    var lastExtraction = -1;
+    for (var index = 0; index < data.events.length; index += 1) {
+      final event = data.events[index];
+      if (event.sessionId != sessionId) continue;
+      if (event.kind == 'story-extraction' ||
+          event.kind == 'story-extraction-failed') {
+        lastExtraction = index;
+      }
+    }
+    var count = 0;
+    for (
+      var index = lastExtraction + 1;
+      index < data.events.length;
+      index += 1
+    ) {
+      final event = data.events[index];
+      if (event.sessionId == sessionId && event.kind == 'narrative-turn') {
+        count += 1;
+      }
+    }
+    return count;
   }
 
   /// 本会话已落库的叙事轮数（抽取节流用）。
@@ -1217,9 +1260,10 @@ class StoryStore {
     currentStoryId: data.currentStoryId,
     castBindings: List<StoryCastBinding>.unmodifiable(data.castBindings),
     beliefs: List<WenyouBelief>.unmodifiable(data.beliefs),
-    vocabulary: List<({String characterId, WenyouVocabulary entry})>.unmodifiable(
-      data.vocabulary,
-    ),
+    vocabulary:
+        List<({String characterId, WenyouVocabulary entry})>.unmodifiable(
+          data.vocabulary,
+        ),
     objects: List<StoryObject>.unmodifiable(data.objects),
     felt: List<StoryFelt>.unmodifiable(data.felt),
     events: List<StoryEvent>.unmodifiable(data.events),

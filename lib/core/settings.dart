@@ -22,6 +22,7 @@ import 'package:shared_preferences/shared_preferences.dart';
 import 'api/provider_models.dart' show kDefaultModelName;
 import 'search/search_config.dart';
 import 'skins.dart' show kDefaultSkinId, skinById;
+import 'story/story_extract_trigger.dart' show StoryExtractPolicy;
 
 /// 默认 system prompt（prompts.md §1 原文 [确定]）。
 const String kDefaultSystemPrompt =
@@ -96,6 +97,7 @@ class Settings {
     this.systemPrompt = '',
     this.specialtyRules = '',
     this.entityExtractEveryRounds = 3,
+    this.entityExtractAdaptive = true,
     this.contextKeepRounds = kDefaultContextKeepRounds,
     this.contextWindowTokens = kDefaultContextWindowTokens,
     this.providerId = '',
@@ -116,6 +118,7 @@ class Settings {
     this.factScopeFilter = true,
     this.brainDebug = false,
     this.storyModeEnabled = false,
+    this.storyExtractPolicy = StoryExtractPolicy.adaptive,
     this.storyExtractEveryNRounds = 5,
   });
 
@@ -131,6 +134,13 @@ class Settings {
   /// 实体字段抽取的轮数（v0.4.39）：每 N 轮让模型抽一次「主诉/辨证/处方」。
   /// `<= 0` 表示关闭（不调用模型，只保留规则抽取）。
   final int entityExtractEveryRounds;
+
+  /// 实体字段抽取的**自适应门控**（v0.4.58，默认开）。
+  ///
+  /// 开启后：每个「N 轮」检查点先看 user/assistant 的新颖度，
+  /// 复述/寒暄/没新信息就跳过；但最长延迟到 `2N` 轮必抽一次
+  /// （阈值见 `entity_extract_gate.dart`）。关闭 = 退回严格每 N 轮。
+  final bool entityExtractAdaptive;
 
   /// 上下文预算：保留最近 N 轮；`<= 0` 表示「不限制（全部历史）」。
   final int contextKeepRounds;
@@ -207,10 +217,21 @@ class Settings {
   /// 这里只存一个开关值，brain 层绝不读取它（见 `test/brain_sync_test.dart` 的边界断言）。
   final bool storyModeEnabled;
 
-  /// 文游：每 N 轮叙事落库后跑一次「信念/词汇候选」抽取（0 = 关闭）。
+  /// 文游：抽取节流策略。
   ///
-  /// 候选只进**待批准列表**，未批准前不参与注入；失败静默（不影响聊天）。
-  /// 默认 5 轮，范围 0..20。
+  /// - `adaptive`（默认）：按「自上次抽取以来的新增信息量」触发
+  ///   （`story_extract_trigger.dart`），带最小间隔 2 轮、最长兜底 = [storyExtractEveryNRounds]；
+  /// - `fixed`：旧行为，严格每 N 轮抽一次。
+  ///
+  /// 两种策略下候选都只进**待批准列表**，未批准前不参与注入。
+  final StoryExtractPolicy storyExtractPolicy;
+
+  /// 文游：抽取间隔（0 = 关闭）。
+  ///
+  /// - `fixed` 策略：每 N 轮叙事抽一次；
+  /// - `adaptive` 策略：最长兜底间隔（到 N 轮必抽一次，期间按新颖度提前触发）。
+  ///
+  /// 默认 5 轮，范围 0..20。候选只进**待批准列表**，未批准前不参与注入；失败静默。
   final int storyExtractEveryNRounds;
 
   /// 大脑是否至少有开关打开。
@@ -231,6 +252,7 @@ class Settings {
     String? systemPrompt,
     String? specialtyRules,
     int? entityExtractEveryRounds,
+    bool? entityExtractAdaptive,
     int? contextKeepRounds,
     int? contextWindowTokens,
     String? providerId,
@@ -251,6 +273,7 @@ class Settings {
     bool? factScopeFilter,
     bool? brainDebug,
     bool? storyModeEnabled,
+    StoryExtractPolicy? storyExtractPolicy,
     int? storyExtractEveryNRounds,
   }) {
     return Settings(
@@ -258,6 +281,8 @@ class Settings {
       specialtyRules: specialtyRules ?? this.specialtyRules,
       entityExtractEveryRounds:
           entityExtractEveryRounds ?? this.entityExtractEveryRounds,
+      entityExtractAdaptive:
+          entityExtractAdaptive ?? this.entityExtractAdaptive,
       contextKeepRounds: contextKeepRounds ?? this.contextKeepRounds,
       contextWindowTokens: contextWindowTokens ?? this.contextWindowTokens,
       providerId: providerId ?? this.providerId,
@@ -278,6 +303,7 @@ class Settings {
       factScopeFilter: factScopeFilter ?? this.factScopeFilter,
       brainDebug: brainDebug ?? this.brainDebug,
       storyModeEnabled: storyModeEnabled ?? this.storyModeEnabled,
+      storyExtractPolicy: storyExtractPolicy ?? this.storyExtractPolicy,
       storyExtractEveryNRounds:
           storyExtractEveryNRounds ?? this.storyExtractEveryNRounds,
     );
@@ -288,6 +314,7 @@ class Settings {
     'system_prompt': systemPrompt,
     'specialty_rules': specialtyRules,
     'entity_extract_every_rounds': entityExtractEveryRounds,
+    'entity_extract_adaptive': entityExtractAdaptive,
     'context_keep_rounds': contextKeepRounds,
     'context_window_tokens': contextWindowTokens,
     'provider_id': providerId,
@@ -308,6 +335,7 @@ class Settings {
     'fact_scope_filter': factScopeFilter,
     'brain_debug': brainDebug,
     'story_mode_enabled': storyModeEnabled,
+    'story_extract_policy': storyExtractPolicy.wireName,
     'story_extract_every_rounds': storyExtractEveryNRounds,
   };
 
@@ -317,8 +345,15 @@ class Settings {
       systemPrompt: _str(json, 'system_prompt', 'systemPrompt') ?? '',
       specialtyRules: _str(json, 'specialty_rules', 'specialtyRules') ?? '',
       entityExtractEveryRounds:
-          _int(json, 'entity_extract_every_rounds', 'entityExtractEveryRounds') ??
+          _int(
+            json,
+            'entity_extract_every_rounds',
+            'entityExtractEveryRounds',
+          ) ??
           3,
+      entityExtractAdaptive:
+          _bool(json, 'entity_extract_adaptive', 'entityExtractAdaptive') ??
+          true,
       contextKeepRounds:
           _int(json, 'context_keep_rounds', 'contextKeepRounds') ??
           kDefaultContextKeepRounds,
@@ -354,13 +389,17 @@ class Settings {
       brainDebug: _bool(json, 'brain_debug', 'brainDebug') ?? false,
       storyModeEnabled:
           _bool(json, 'story_mode_enabled', 'storyModeEnabled') ?? false,
-      storyExtractEveryNRounds: ((_int(
-                json,
-                'story_extract_every_rounds',
-                'storyExtractEveryNRounds',
-              ) ??
-              5))
-          .clamp(0, 20),
+      storyExtractPolicy: StoryExtractPolicy.parse(
+        _str(json, 'story_extract_policy', 'storyExtractPolicy'),
+      ),
+      storyExtractEveryNRounds:
+          ((_int(
+                    json,
+                    'story_extract_every_rounds',
+                    'storyExtractEveryNRounds',
+                  ) ??
+                  5))
+              .clamp(0, 20),
     );
   }
 
@@ -374,6 +413,7 @@ class Settings {
       other.systemPrompt == systemPrompt &&
       other.specialtyRules == specialtyRules &&
       other.entityExtractEveryRounds == entityExtractEveryRounds &&
+      other.entityExtractAdaptive == entityExtractAdaptive &&
       other.contextKeepRounds == contextKeepRounds &&
       other.contextWindowTokens == contextWindowTokens &&
       other.providerId == providerId &&
@@ -394,6 +434,7 @@ class Settings {
       other.factScopeFilter == factScopeFilter &&
       other.brainDebug == brainDebug &&
       other.storyModeEnabled == storyModeEnabled &&
+      other.storyExtractPolicy == storyExtractPolicy &&
       other.storyExtractEveryNRounds == storyExtractEveryNRounds;
 
   @override
@@ -401,6 +442,7 @@ class Settings {
     systemPrompt,
     specialtyRules,
     entityExtractEveryRounds,
+    entityExtractAdaptive,
     contextKeepRounds,
     contextWindowTokens,
     providerId,
@@ -421,6 +463,7 @@ class Settings {
     factScopeFilter,
     brainDebug,
     storyModeEnabled,
+    storyExtractPolicy,
     storyExtractEveryNRounds,
   ]);
 
@@ -496,6 +539,7 @@ class SettingsStore extends ChangeNotifier {
     String? systemPrompt,
     String? specialtyRules,
     int? entityExtractEveryRounds,
+    bool? entityExtractAdaptive,
     int? contextKeepRounds,
     int? contextWindowTokens,
     String? providerId,
@@ -516,12 +560,14 @@ class SettingsStore extends ChangeNotifier {
     bool? factScopeFilter,
     bool? brainDebug,
     bool? storyModeEnabled,
+    StoryExtractPolicy? storyExtractPolicy,
     int? storyExtractEveryNRounds,
   }) => update(
     _value.copyWith(
       systemPrompt: systemPrompt,
       specialtyRules: specialtyRules,
       entityExtractEveryRounds: entityExtractEveryRounds,
+      entityExtractAdaptive: entityExtractAdaptive,
       contextKeepRounds: contextKeepRounds,
       contextWindowTokens: contextWindowTokens,
       providerId: providerId,
@@ -542,6 +588,7 @@ class SettingsStore extends ChangeNotifier {
       factScopeFilter: factScopeFilter,
       brainDebug: brainDebug,
       storyModeEnabled: storyModeEnabled,
+      storyExtractPolicy: storyExtractPolicy,
       storyExtractEveryNRounds: storyExtractEveryNRounds,
     ),
   );
@@ -596,6 +643,10 @@ class SettingsController extends Notifier<Settings> {
   Future<void> setEntityExtractEveryRounds(int value) =>
       store.patch(entityExtractEveryRounds: value.clamp(0, 50));
 
+  /// 实体字段抽取：自适应门控（重复/无新信息跳过，最长 2N 轮兜底）。
+  Future<void> setEntityExtractAdaptive(bool enabled) =>
+      store.patch(entityExtractAdaptive: enabled);
+
   Future<void> setContextKeepRounds(int rounds) =>
       store.patch(contextKeepRounds: rounds < 0 ? 0 : rounds);
 
@@ -629,8 +680,7 @@ class SettingsController extends Notifier<Settings> {
   Future<void> setThemeMode(ThemeMode mode) => store.patch(themeMode: mode);
 
   /// 切换皮肤（UI 规格 v1.1）。传入未知 id 时回退第一套并落盘规范 id。
-  Future<void> setSkinId(String id) =>
-      store.patch(skinId: skinById(id).id);
+  Future<void> setSkinId(String id) => store.patch(skinId: skinById(id).id);
 
   Future<void> setTtsSpeed(double speed) => store.patch(ttsSpeed: speed);
 
@@ -641,7 +691,8 @@ class SettingsController extends Notifier<Settings> {
       store.patch(memoryEnabled: enabled);
 
   /// 情绪开关。
-  Future<void> setMoodEnabled(bool enabled) => store.patch(moodEnabled: enabled);
+  Future<void> setMoodEnabled(bool enabled) =>
+      store.patch(moodEnabled: enabled);
 
   /// 人格开关。
   Future<void> setPersonaEnabled(bool enabled) =>
@@ -660,14 +711,17 @@ class SettingsController extends Notifier<Settings> {
       store.patch(factScopeFilter: enabled);
 
   /// v2.3.4：brain 调试日志（`recall-explain`）。
-  Future<void> setBrainDebug(bool enabled) =>
-      store.patch(brainDebug: enabled);
+  Future<void> setBrainDebug(bool enabled) => store.patch(brainDebug: enabled);
 
   /// 文游（可选插件）占位开关：**只存值，本轮没有任何逻辑读取它**。
   Future<void> setStoryModeEnabled(bool enabled) =>
       store.patch(storyModeEnabled: enabled);
 
-  /// 文游：每 N 轮叙事落库后抽取一次候选（0 = 关闭；范围 0..20）。
+  /// 文游：抽取节流策略（固定轮数 / 自适应新颖度）。
+  Future<void> setStoryExtractPolicy(StoryExtractPolicy policy) =>
+      store.patch(storyExtractPolicy: policy);
+
+  /// 文游：固定策略的每 N 轮 / 自适应策略的最长兜底间隔（0 = 关闭；范围 0..20）。
   Future<void> setStoryExtractEveryNRounds(int rounds) =>
       store.patch(storyExtractEveryNRounds: rounds.clamp(0, 20));
 

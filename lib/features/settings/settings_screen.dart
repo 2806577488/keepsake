@@ -40,7 +40,8 @@ import 'package:keepsake/core/import/import_task.dart';
 import 'package:keepsake/core/providers.dart';
 import 'package:keepsake/core/search/search_config.dart';
 import 'package:keepsake/core/skins.dart' show Skin, keepsakeSkins, skinById;
-import 'package:keepsake/core/theme.dart' show KeepsakeSkinColors, KeepsakeTheme;
+import 'package:keepsake/core/theme.dart'
+    show KeepsakeSkinColors, KeepsakeTheme;
 import 'package:keepsake/core/update/update_service.dart';
 import 'package:keepsake/features/settings/export_tile.dart';
 import 'package:keepsake/features/story/story_settings_tile.dart';
@@ -53,6 +54,7 @@ import 'package:keepsake/features/settings/characters_screen.dart';
 import 'package:keepsake/features/settings/provider_section.dart';
 import 'package:keepsake/features/settings/usage_section.dart';
 import 'package:keepsake/features/settings/usage_total_tile.dart';
+
 import '../../core/ui/toast.dart';
 
 /// 设置页。
@@ -305,9 +307,8 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
               Text(
                 '填 0 表示不限制（全部历史）',
                 // 为什么：说明文字是次要信息，用皮肤 onV 而不是主题默认次色。
-                style: Theme.of(
-                  dialogContext,
-                ).textTheme.bodySmall?.copyWith(color: s.c.onV),
+                style: Theme.of(dialogContext).textTheme.bodySmall
+                    ?.copyWith(color: s.c.onV),
               ),
             ],
           ),
@@ -324,7 +325,8 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
                 minimumSize: const Size(64, KeepsakeTheme.sheetButtonHeight),
               ),
               onPressed: () =>
-                  Navigator.of(dialogContext).pop(_parseRounds(controller.text)),
+                  Navigator.of(dialogContext)
+                      .pop(_parseRounds(controller.text)),
               child: const Text('保存'),
             ),
           ],
@@ -478,16 +480,13 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
             children: [
               Text(
                 level.label,
-                style: Theme.of(
-                  context,
-                ).textTheme.bodyLarge?.copyWith(fontSize: s.fsBody),
+                style: Theme.of(context).textTheme.bodyLarge
+                    ?.copyWith(fontSize: s.fsBody),
               ),
               Text(
                 description,
-                style: Theme.of(context).textTheme.bodySmall?.copyWith(
-                  fontSize: s.fsSub,
-                  color: s.c.onV,
-                ),
+                style: Theme.of(context).textTheme.bodySmall
+                    ?.copyWith(fontSize: s.fsSub, color: s.c.onV),
               ),
             ],
           ),
@@ -552,9 +551,8 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
           const SizedBox(width: 12),
           Text(
             label,
-            style: Theme.of(
-              context,
-            ).textTheme.bodyLarge?.copyWith(fontSize: s.fsBody),
+            style: Theme.of(context).textTheme.bodyLarge
+                ?.copyWith(fontSize: s.fsBody),
           ),
         ],
       ),
@@ -725,9 +723,8 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
                 style: FilledButton.styleFrom(
                   minimumSize: const Size(64, KeepsakeTheme.sheetButtonHeight),
                 ),
-                onPressed: () => Navigator.of(dialogContext).pop(
-                  (value: controller.text.trim(), shareable: shareable),
-                ),
+                onPressed: () => Navigator.of(dialogContext)
+                    .pop((value: controller.text.trim(), shareable: shareable)),
                 child: const Text('保存'),
               ),
             ],
@@ -858,8 +855,10 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
                   Text('最近护栏评估', style: theme.textTheme.titleSmall),
                   const SizedBox(height: 4),
                   if (logs.isEmpty)
-                    Text('还没有评估记录（每轮对话会评估一次）。',
-                        style: theme.textTheme.bodySmall)
+                    Text(
+                      '还没有评估记录（每轮对话会评估一次）。',
+                      style: theme.textTheme.bodySmall,
+                    )
                   else
                     for (final log in logs)
                       Padding(
@@ -899,7 +898,9 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
     if (picked == null) return false;
     try {
       await service.setCompetenceLevel(domain, picked);
-      _toast('已设置 $domain：${picked == 'auto' ? '按证据' : kCompetenceLevelLabels[picked]}');
+      _toast(
+        '已设置 $domain：${picked == 'auto' ? '按证据' : kCompetenceLevelLabels[picked]}',
+      );
       return true;
     } catch (error) {
       _toast('设置失败：$error');
@@ -978,7 +979,6 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
       ),
     );
   }
-
 
   // -------------------------------------------------------------------------
   // 配色方案（皮肤注册表；加皮肤只改 core/skins.dart）
@@ -1118,9 +1118,28 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
                 settings.entityExtractEveryRounds <= 0
                     ? '已关闭（不调用模型，不花 token）'
                     : '每 ${settings.entityExtractEveryRounds} 轮让模型抽一次'
-                        '（主诉/辨证/处方）',
+                          '（主诉/辨证/处方）'
+                          '${settings.entityExtractAdaptive ? "；重复/没新信息会跳过" : ""}',
               ),
               onTap: _entityExtract,
+            ),
+            SwitchListTile(
+              secondary: const Icon(Icons.filter_alt_outlined),
+              title: const Text('实体抽取自适应门控'),
+              subtitle: Text(
+                settings.entityExtractEveryRounds <= 0
+                    ? '先在上面设一个大于 0 的轮数'
+                    : settings.entityExtractAdaptive
+                    ? '按 user 文本新颖度跳过重复轮次；最长延迟到 '
+                          '${settings.entityExtractEveryRounds * 2} 轮必抽一次'
+                    : '关闭 = 严格每 ${settings.entityExtractEveryRounds} 轮抽一次',
+              ),
+              value: settings.entityExtractAdaptive,
+              onChanged: settings.entityExtractEveryRounds <= 0
+                  ? null
+                  : (bool value) => ref
+                        .read(settingsProvider.notifier)
+                        .setEntityExtractAdaptive(value),
             ),
             ListTile(
               leading: Icon(
@@ -1207,7 +1226,9 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
             ListTile(
               leading: const Icon(Icons.badge_outlined),
               title: const Text('设备级用户档案'),
-              subtitle: const Text('称呼 / 语言 / 过敏 / 禁忌 / 紧急联系人：跨所有角色共享，安全字段强制注入'),
+              subtitle: const Text(
+                '称呼 / 语言 / 过敏 / 禁忌 / 紧急联系人：跨所有角色共享，安全字段强制注入',
+              ),
               onTap: _userProfile,
             ),
             // v2.3.6（P0.6）：能力档案 K（用户级）+ 三级护栏。
@@ -1221,7 +1242,9 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
             SwitchListTile(
               secondary: const Icon(Icons.bug_report_outlined),
               title: const Text('记忆调试日志'),
-              subtitle: const Text('每轮写入 recall-explain（id / 评分 / 置信度 / 来源 / 能力档位）'),
+              subtitle: const Text(
+                '每轮写入 recall-explain（id / 评分 / 置信度 / 来源 / 能力档位）',
+              ),
               value: settings.brainDebug,
               onChanged: (value) =>
                   ref.read(settingsProvider.notifier).setBrainDebug(value),
@@ -1515,10 +1538,7 @@ class _AboutTileState extends State<_AboutTile> {
       leading: Container(
         width: 40,
         height: 40,
-        decoration: BoxDecoration(
-          color: s.c.avBg,
-          borderRadius: s.rAvatar,
-        ),
+        decoration: BoxDecoration(color: s.c.avBg, borderRadius: s.rAvatar),
         child: Icon(Icons.album_outlined, size: s.iconSize, color: s.c.avFg),
       ),
       title: const Text('Keepsake（留声）'),
@@ -1714,9 +1734,7 @@ class _UpdateTileState extends State<_UpdateTile> {
                   const SizedBox(height: 8),
                   Text(
                     '这个版本没有附带 APK，请到 Release 页面手动下载。',
-                    style: theme.textTheme.bodySmall?.copyWith(
-                      color: s.c.errC,
-                    ),
+                    style: theme.textTheme.bodySmall?.copyWith(color: s.c.errC),
                   ),
                 ],
               ],
@@ -1779,22 +1797,20 @@ class _UpdateTileState extends State<_UpdateTile> {
               children: [
                 ValueListenableBuilder<double?>(
                   valueListenable: fraction,
-                  builder: (context, value, child) =>
-                      LinearProgressIndicator(
-                        value: value,
-                        minHeight: 4,
-                        // 为什么：进度条是胶囊形，圆角走 s.rPill。
-                        borderRadius: s.rPill,
-                      ),
+                  builder: (context, value, child) => LinearProgressIndicator(
+                    value: value,
+                    minHeight: 4,
+                    // 为什么：进度条是胶囊形，圆角走 s.rPill。
+                    borderRadius: s.rPill,
+                  ),
                 ),
                 const SizedBox(height: 12),
                 ValueListenableBuilder<String>(
                   valueListenable: status,
                   builder: (context, value, child) => Text(
                     value,
-                    style: Theme.of(
-                      dialogContext,
-                    ).textTheme.bodySmall?.copyWith(color: s.c.onV),
+                    style: Theme.of(dialogContext).textTheme.bodySmall
+                        ?.copyWith(color: s.c.onV),
                   ),
                 ),
               ],
@@ -2287,9 +2303,8 @@ class _WebSearchDialogState extends State<_WebSearchDialog> {
               RadioListTile<WebSearchMode>(
                 value: WebSearchMode.server,
                 groupValue: _mode,
-                onChanged: (value) => setState(
-                  () => _mode = value ?? WebSearchMode.server,
-                ),
+                onChanged: (value) =>
+                    setState(() => _mode = value ?? WebSearchMode.server),
                 contentPadding: EdgeInsets.zero,
                 title: Text(
                   '服务端（免费）',
@@ -2308,9 +2323,8 @@ class _WebSearchDialogState extends State<_WebSearchDialog> {
               RadioListTile<WebSearchMode>(
                 value: WebSearchMode.external,
                 groupValue: _mode,
-                onChanged: (value) => setState(
-                  () => _mode = value ?? WebSearchMode.external,
-                ),
+                onChanged: (value) =>
+                    setState(() => _mode = value ?? WebSearchMode.external),
                 contentPadding: EdgeInsets.zero,
                 title: Text(
                   '外部 API',
@@ -2435,4 +2449,3 @@ class _WebSearchDialogState extends State<_WebSearchDialog> {
     );
   }
 }
-

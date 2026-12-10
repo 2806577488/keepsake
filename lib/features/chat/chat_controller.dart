@@ -37,6 +37,7 @@ import '../../core/brain/brain_character.dart';
 import '../../core/brain/brain_competence.dart';
 import '../../core/brain/brain_entities.dart';
 import '../../core/brain/brain_entity_extract.dart';
+import '../../core/brain/entity_extract_gate.dart';
 import '../../core/brain/brain_entities_store.dart';
 import '../../core/brain/brain_profile.dart';
 import '../../core/chat/history_guard.dart';
@@ -625,6 +626,9 @@ class ChatController extends Notifier<ChatUiState> {
 
   /// v0.4.35：每个角色已观察的轮数（决定何时做实体字段抽取；每 3 轮一次）。
   final Map<String, int> _entityExtractTicks = <String, int>{};
+
+  /// 每个角色「上一次真的跑了实体抽取」的绝对 tick（自适应门控算 gap 用）。
+  final Map<String, int> _entityLastEntityExtractTick = <String, int>{};
   bool _streaming = false;
   bool _finalizing = false;
   bool _searchRunning = false;
@@ -754,7 +758,8 @@ class ChatController extends Notifier<ChatUiState> {
     final String thinking = _streamThinking.toString().trim();
     final double? elapsed = _thinkingStartedAt == null
         ? null
-        : DateTime.now().difference(_thinkingStartedAt!).inMilliseconds / 1000.0;
+        : DateTime.now().difference(_thinkingStartedAt!).inMilliseconds /
+              1000.0;
     final List<blk.ContentBlock> blocks = <blk.ContentBlock>[
       if (thinking.isNotEmpty)
         blk.ContentBlock.thinking(thinking, elapsedSeconds: elapsed),
@@ -767,7 +772,11 @@ class ChatController extends Notifier<ChatUiState> {
         if (blocks.isEmpty) {
           await db.deleteMessage(assistantId);
         } else {
-          await _replaceAssistant(assistantId, blocks, flags: MessageFlag.error);
+          await _replaceAssistant(
+            assistantId,
+            blocks,
+            flags: MessageFlag.error,
+          );
         }
       } catch (error) {
         debugPrint('保存被中断的流式内容失败：$error');
@@ -1313,8 +1322,9 @@ class ChatController extends Notifier<ChatUiState> {
           // v0.4.47：每轮带自己的附件。只在最后一条 user 挂附件的话，
           // 上一轮的图片第二轮就从请求里消失了，模型会「不记得发过图」。
           attachments: <attachments.Attachment>[
-            for (final view in _attachmentsByMessage[row.id] ??
-                const <ChatAttachmentView>[])
+            for (final view
+                in _attachmentsByMessage[row.id] ??
+                    const <ChatAttachmentView>[])
               if (view.uploaded)
                 view.toAttachment(sessionId: _sessionId, messageId: row.id),
           ],
@@ -1382,9 +1392,8 @@ class ChatController extends Notifier<ChatUiState> {
         final candidate = ref.read(storyStoreProvider);
         if (candidate.enabled) {
           storyStore = candidate;
-          final mark = await StorySessionMeta(
-            store: candidate,
-          ).markOf(_sessionId);
+          final mark = await StorySessionMeta(store: candidate)
+              .markOf(_sessionId);
           narrativeTurn = mark?.narrative ?? false;
         }
       } catch (_) {
@@ -1400,11 +1409,11 @@ class ChatController extends Notifier<ChatUiState> {
     // 每轮变化（心情、召回的旧片段带日期）会让整段前缀全部失效：
     // 实测缓存命中率只有 18%–34%（2026-11-24，模拟器）。历史那条链是稳定的，
     // 所以把易变内容挂到「最后一轮 user」开头，前面 system + 历史都能命中。
-    var systemContent = context.system?.content ?? settings.resolvedSystemPrompt;
+    var systemContent =
+        context.system?.content ?? settings.resolvedSystemPrompt;
     // v0.4.35：专业规范（用户写的领域规矩）排在全局提示词之后、角色设定之前。
     // 和角色一样是稳定内容：放 system 前缀，不破坏块前缀缓存。
-    final specialtySection =
-        renderSpecialtySection(settings.specialtyRules);
+    final specialtySection = renderSpecialtySection(settings.specialtyRules);
     if (specialtySection.isNotEmpty) {
       systemContent = '$systemContent\n\n$specialtySection';
     }
@@ -1424,9 +1433,8 @@ class ChatController extends Notifier<ChatUiState> {
           ? (narrativeTurn
                 // 叙事态：只读已有角色卡，**不建默认卡**（不写 sessions/characters）。
                 ? await _existingCharacterForSession()
-                : await CharacterService(
-                    ref.read(databaseProvider),
-                  ).ensureForSession(_sessionId))
+                : await CharacterService(ref.read(databaseProvider))
+                      .ensureForSession(_sessionId))
           : await _existingCharacterForSession();
       if (character != null) {
         // v0.4.34：角色卡的人设**真的**进 system prompt。
@@ -1437,7 +1445,9 @@ class ChatController extends Notifier<ChatUiState> {
           systemContent = '$systemContent\n\n$characterSection';
         }
         // v0.4.35 角色层：模型写出的「我是谁」（bootstrap 之后才有；稳定内容，放 system）。
-        final definitionSection = characterDefinitionSection(character.definition);
+        final definitionSection = characterDefinitionSection(
+          character.definition,
+        );
         if (definitionSection.isNotEmpty) {
           systemContent = '$systemContent\n\n$definitionSection';
         }
@@ -1492,7 +1502,9 @@ class ChatController extends Notifier<ChatUiState> {
         // 叙事态 turn **不写 brain**（不结算反馈），由文游只读端口接管记忆读取。
         if (!narrativeTurn) {
           try {
-            await ref.read(brainServiceProvider).observeFactFeedback(
+            await ref
+                .read(brainServiceProvider)
+                .observeFactFeedback(
                   sessionId: _sessionId,
                   text: _lastUserTextOf(history),
                 );
@@ -1539,11 +1551,7 @@ class ChatController extends Notifier<ChatUiState> {
           // 供离线核查"模型这轮看到的是哪几条、有多可信、按什么档位/命中哪些硬检查"。
           if (settings.brainDebug) {
             debugPrint(
-              'recall-explain ${jsonEncode(<String, Object?>{
-                'sessionId': _sessionId,
-                'items': injection.explain,
-                'competence': injection.competenceExplain,
-              })}',
+              'recall-explain ${jsonEncode(<String, Object?>{'sessionId': _sessionId, 'items': injection.explain, 'competence': injection.competenceExplain})}',
             );
           }
         }
@@ -1640,9 +1648,10 @@ class ChatController extends Notifier<ChatUiState> {
     // 只有 DeepSeek 平台才复用平台 Key 当搜索 Key。
     final fallbackKey =
         provider.baseUrl.toLowerCase().contains('api.deepseek.com')
-            ? provider.apiKey
-            : '';
-    final ready = configured.effectiveBaseUrl.isNotEmpty &&
+        ? provider.apiKey
+        : '';
+    final ready =
+        configured.effectiveBaseUrl.isNotEmpty &&
         configured.effectiveApiKey(fallbackKey).isNotEmpty;
     if (!ready) return const WebSearchConfig();
     if (configured.isExternal) return configured;
@@ -1654,15 +1663,15 @@ class ChatController extends Notifier<ChatUiState> {
 
   /// 设置 → 大脑配置（只搬开关；细项用 `BrainConfig` 默认值）。
   BrainConfig _brainConfig(Settings settings) => BrainConfig(
-        memoryEnabled: settings.memoryEnabled,
-        moodEnabled: settings.moodEnabled,
-        personaEnabled: settings.personaEnabled,
-        // v2.3.3 匿名病例：词表可配（空串 → 内置默认词表）。
-        caseAnchorEnabled: settings.caseAnchorEnabled,
-        caseSymptomTerms: parseCaseSymptomTerms(settings.caseSymptomTerms),
-        // v2.3.2 事实作用域过滤（默认开；关掉退回全池）。
-        factScopeFilter: settings.factScopeFilter,
-      );
+    memoryEnabled: settings.memoryEnabled,
+    moodEnabled: settings.moodEnabled,
+    personaEnabled: settings.personaEnabled,
+    // v2.3.3 匿名病例：词表可配（空串 → 内置默认词表）。
+    caseAnchorEnabled: settings.caseAnchorEnabled,
+    caseSymptomTerms: parseCaseSymptomTerms(settings.caseSymptomTerms),
+    // v2.3.2 事实作用域过滤（默认开；关掉退回全池）。
+    factScopeFilter: settings.factScopeFilter,
+  );
 
   /// 只读当前会话**已有**的角色卡（三层全关时用：不建卡、不写绑定）。
   Future<CharacterRow?> _existingCharacterForSession() async {
@@ -1808,7 +1817,8 @@ class ChatController extends Notifier<ChatUiState> {
       if (event.citations.isNotEmpty) {
         final marks = <CitationMark>[..._streamCitations];
         for (final mark in event.citations) {
-          if (marks.any((m) => m.url == mark.url && m.end == mark.end)) continue;
+          if (marks.any((m) => m.url == mark.url && m.end == mark.end))
+            continue;
           marks.add(mark);
         }
         _streamCitations = List<CitationMark>.unmodifiable(marks);
@@ -1938,20 +1948,17 @@ class ChatController extends Notifier<ChatUiState> {
     for (final mark in _streamCitations) {
       order.putIfAbsent(mark.url, () => order.length + 1);
     }
-    final marks = _streamCitations
-        .where((m) => m.end > 0 && m.end <= text.length)
-        .toList()
-      ..sort((a, b) => b.end.compareTo(a.end));
+    final marks =
+        _streamCitations
+            .where((m) => m.end > 0 && m.end <= text.length)
+            .toList()
+          ..sort((a, b) => b.end.compareTo(a.end));
     var out = text;
     var lastEnd = -1;
     for (final mark in marks) {
       if (mark.end == lastEnd) continue;
       lastEnd = mark.end;
-      out = out.replaceRange(
-        mark.end,
-        mark.end,
-        ' [${order[mark.url] ?? 1}]',
-      );
+      out = out.replaceRange(mark.end, mark.end, ' [${order[mark.url] ?? 1}]');
     }
     return out;
   }
@@ -1974,9 +1981,8 @@ class ChatController extends Notifier<ChatUiState> {
         try {
           final storyStore = ref.read(storyStoreProvider);
           if (storyStore.enabled &&
-              await StorySessionMeta(
-                store: storyStore,
-              ).isNarrative(_sessionId)) {
+              await StorySessionMeta(store: storyStore)
+                  .isNarrative(_sessionId)) {
             return;
           }
         } catch (_) {
@@ -1989,11 +1995,14 @@ class ChatController extends Notifier<ChatUiState> {
       if (parent == null || parent.role != ChatRole.user) return;
       final userText = BrainStore.messageText(parent.content);
       if (userText.isEmpty) return;
-      final assistantText =
-          hadError ? '' : BrainStore.messageText(assistantRow.content);
+      final assistantText = hadError
+          ? ''
+          : BrainStore.messageText(assistantRow.content);
       final character = await CharacterService(ref.read(databaseProvider))
           .ensureForSession(_sessionId);
-      await ref.read(brainServiceProvider).observeTurn(
+      await ref
+          .read(brainServiceProvider)
+          .observeTurn(
             config: config,
             characterId: character.id,
             sessionId: _sessionId,
@@ -2003,32 +2012,61 @@ class ChatController extends Notifier<ChatUiState> {
           );
 
       // v0.4.35 角色层：攒证据，够阈值就让模型写/修一版「我是谁」（不 await）。
-      final definitionStore = CharacterDefinitionStore(ref.read(databaseProvider));
+      final definitionStore = CharacterDefinitionStore(
+        ref.read(databaseProvider),
+      );
       await definitionStore.addEvidence(character.id);
       final backend = _backend;
 
-      // v0.4.35 睡眠期结构化巩固：每 3 轮抽一次「主诉/辨证/处方」字段（低频，省钱）。
+      // v0.4.35 睡眠期结构化巩固：每 N 轮抽一次「主诉/辨证/处方」字段（低频，省钱）。
       if (backend != null && settings.memoryEnabled) {
         // v0.4.39：轮数可配（0 = 关闭），不再写死每 3 轮。
         final every = settings.entityExtractEveryRounds;
-        final tick = (_entityExtractTicks[character.id] ?? 0) + 1;
-        _entityExtractTicks[character.id] = tick;
-        if (every > 0 && tick % every == 0) {
-          final db = ref.read(databaseProvider);
-          unawaited(
-            runEntityExtraction(
-              db: db,
-              backend: backend,
-              characterId: character.id,
-              turns: <ExtractTurn>[
-                ExtractTurn(user: userText, assistant: assistantText),
-              ],
-            ).catchError((_) => 0),
-          );
+        if (every > 0) {
+          final tick = (_entityExtractTicks[character.id] ?? 0) + 1;
+          _entityExtractTicks[character.id] = tick;
+          final gap = tick - (_entityLastEntityExtractTick[character.id] ?? 0);
+          var shouldRun = tick % every == 0;
+          // v0.4.58：自适应门控——user 文本新颖度为主，最长 2N 轮兜底。
+          if (settings.entityExtractAdaptive) {
+            final decision = decideEntityExtraction(
+              userText: userText,
+              assistantText: assistantText,
+              recentUserTexts: _recentTextsBefore(parent.id, fromUser: true),
+              recentAssistantTexts: _recentTextsBefore(
+                assistantId,
+                fromUser: false,
+              ),
+              turnsSinceLastExtraction: gap,
+              everyNRounds: every,
+            );
+            shouldRun = decision.extract;
+            if (!decision.extract && settings.brainDebug) {
+              debugPrint(
+                'entity-extract skipped ${decision.reason} '
+                'score=${decision.score.toStringAsFixed(2)} gap=$gap',
+              );
+            }
+          }
+          if (shouldRun) {
+            _entityLastEntityExtractTick[character.id] = tick;
+            final db = ref.read(databaseProvider);
+            unawaited(
+              runEntityExtraction(
+                db: db,
+                backend: backend,
+                characterId: character.id,
+                turns: <ExtractTurn>[
+                  ExtractTurn(user: userText, assistant: assistantText),
+                ],
+              ).catchError((_) => 0),
+            );
+          }
         }
       }
 
-      if (backend != null && await definitionStore.needsRevision(character.id)) {
+      if (backend != null &&
+          await definitionStore.needsRevision(character.id)) {
         final card = await definitionStore.get(character.id) ?? character;
         final turns = <CharacterTurn>[
           (user: userText, assistant: assistantText),
@@ -2093,9 +2131,11 @@ class ChatController extends Notifier<ChatUiState> {
     }
   }
 
-  /// 文游：每 N 轮叙事落库后抽一次「信念/词汇候选」→ 待批准列表。
+  /// 文游：叙事落库后按策略决定要不要抽「信念/词汇候选」→ 待批准列表。
   ///
-  /// - 节流：`Settings.storyExtractEveryNRounds`（0 = 关闭），未到点不调模型；
+  /// - 策略：`Settings.storyExtractPolicy`（自适应新颖度 / 固定 N 轮；0 = 关闭）；
+  /// - 自适应：按「自上次抽取以来的几轮」算新颖度，触发时合并成一段材料；
+  ///   `turnsSinceLastExtraction` 用来恢复被跳过的轮次，避免只抽最后一轮；
   /// - 失败静默：抽取异常/超时不影响聊天，只在文游事件里留痕；
   /// - 不写 brain：模型调用只产出候选，候选批准前不参与注入。
   Future<void> _storyMaybeExtract(
@@ -2114,8 +2154,9 @@ class ChatController extends Notifier<ChatUiState> {
 
       final snapshot = await storyStore.load();
       final binding = snapshot.castOf(mark.storyId);
-      final castName = (binding?.roleName.trim().isNotEmpty ?? false)
-          ? binding!.roleName.trim()
+      if (binding == null) return;
+      final castName = binding.roleName.trim().isNotEmpty
+          ? binding.roleName.trim()
           : mark.castId;
       final knownTerms = <String>[
         for (final entry in snapshot.approvedVocabularyOf(mark.castId))
@@ -2125,7 +2166,15 @@ class ChatController extends Notifier<ChatUiState> {
         for (final belief in snapshot.activeBeliefs(mark.castId))
           belief.statement,
       ];
-      if (binding == null) return;
+
+      // 自上次抽取以来落库的轮数（含本轮）。自适应策略用它恢复中间被跳过的轮次。
+      final gap = await storyStore.turnsSinceLastExtraction(_sessionId);
+      final turnTexts = _recentAssistantTexts(gap <= 0 ? 1 : gap);
+      final turns = turnTexts.isEmpty ? <String>[assistantText] : turnTexts;
+      final allRecent = _recentAssistantTexts(8 + turns.length);
+      final earlier = allRecent.length <= turns.length
+          ? const <String>[]
+          : allRecent.sublist(0, allRecent.length - turns.length);
 
       final outcome = await maybeExtractStoryVoice(
         store: storyStore,
@@ -2134,19 +2183,27 @@ class ChatController extends Notifier<ChatUiState> {
         assistantText: assistantText,
         castName: castName,
         everyNRounds: every,
-        extract: () async {
+        policy: settings.storyExtractPolicy,
+        turnsSinceLastExtraction: turns,
+        recentAssistantTexts: earlier,
+        knownTerms: knownTerms,
+        existingBeliefs: existingBeliefs,
+        pendingCount: snapshot.pendingOf(mark.storyId).length,
+        recordSkipped: settings.brainDebug,
+        extract: (String material) async {
           final provider = _resolveProvider();
           if (provider == null) return StoryExtraction.empty;
           final backend = _createBackend(provider);
           try {
             return await extractStoryVoice(
-              assistantText: assistantText,
+              assistantText: material,
               castName: castName,
               knownTerms: knownTerms,
               existingBeliefs: existingBeliefs,
               generate: (prompt) => completeOnceText(
                 backend: backend,
-                system: '你是文游的角色声音整理助手：只整理这个角色自己的说法（她以为的、她的词），'
+                system:
+                    '你是文游的角色声音整理助手：只整理这个角色自己的说法（她以为的、她的词），'
                     '不要整理客观事实、不要整理用户信息。',
                 user: prompt,
                 maxTokens: 700,
@@ -2157,13 +2214,47 @@ class ChatController extends Notifier<ChatUiState> {
           }
         },
       );
-      // 只在真的跑了抽取时留痕（未到节流点不写）。
+      // 只在真的跑了抽取时留痕（未到触发点不写）。
       if (outcome.attempted && settings.brainDebug) {
         debugPrint('story-extraction $outcome');
       }
     } catch (_) {
       // 抽取失败静默：不影响聊天。
     }
+  }
+
+  /// 本会话当前分支最近 [limit] 条非空助手回复（oldest → newest）。
+  List<String> _recentAssistantTexts(int limit) {
+    if (limit <= 0) return const <String>[];
+    final texts = <String>[];
+    for (final Message row in _chain) {
+      if (row.role != ChatRole.assistant) continue;
+      final text = BrainStore.messageText(row.content).trim();
+      if (text.isEmpty) continue;
+      texts.add(text);
+    }
+    return texts.length <= limit ? texts : texts.sublist(texts.length - limit);
+  }
+
+  /// 当前分支里，[beforeId] 这条消息**之前**的最近 [limit] 条同类正文
+  /// （实体门控算 user/assistant 的新颖度用）。
+  List<String> _recentTextsBefore(
+    String beforeId, {
+    required bool fromUser,
+    int limit = 6,
+  }) {
+    final texts = <String>[];
+    for (final Message row in _chain) {
+      if (row.id == beforeId) break;
+      if (fromUser
+          ? row.role != ChatRole.user
+          : row.role != ChatRole.assistant) {
+        continue;
+      }
+      final text = BrainStore.messageText(row.content).trim();
+      if (text.isNotEmpty) texts.add(text);
+    }
+    return texts.length <= limit ? texts : texts.sublist(texts.length - limit);
   }
 
   /// 把 assistant 消息的内容替换掉（符号表 `_replaceAssistant`）。

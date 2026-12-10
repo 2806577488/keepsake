@@ -15,6 +15,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import 'package:keepsake/core/settings.dart';
+import 'package:keepsake/core/story/story_extract_trigger.dart';
 import 'package:keepsake/core/story/story_voice.dart';
 import 'package:keepsake/core/story/story_voice_fixture.dart';
 
@@ -73,26 +74,23 @@ class StorySettingsTile extends ConsumerWidget {
         ListTile(
           leading: const Icon(Icons.auto_awesome_outlined),
           title: const Text('自动抽取候选'),
-          subtitle: Text(
-            settings.storyExtractEveryNRounds <= 0
-                ? '已关闭：叙事态不会调用模型抽信念/词汇'
-                : '每 ${settings.storyExtractEveryNRounds} 轮叙事抽一次（只进待批准列表，失败静默）',
-          ),
-          trailing: DropdownButton<int>(
-            value: settings.storyExtractEveryNRounds,
+          subtitle: Text(_extractSubtitle(settings)),
+          trailing: DropdownButton<String>(
+            value: _extractModeKey(settings),
             underline: const SizedBox.shrink(),
-            items: const <DropdownMenuItem<int>>[
-              DropdownMenuItem<int>(value: 0, child: Text('关闭')),
-              DropdownMenuItem<int>(value: 3, child: Text('每 3 轮')),
-              DropdownMenuItem<int>(value: 5, child: Text('每 5 轮')),
-              DropdownMenuItem<int>(value: 10, child: Text('每 10 轮')),
+            items: <DropdownMenuItem<String>>[
+              for (final MapEntry<String, String> entry in _extractModeItems(
+                settings,
+              ).entries)
+                DropdownMenuItem<String>(
+                  value: entry.key,
+                  child: Text(entry.value),
+                ),
             ],
             onChanged: enabled
-                ? (int? value) {
+                ? (String? value) {
                     if (value == null) return;
-                    ref
-                        .read(settingsProvider.notifier)
-                        .setStoryExtractEveryNRounds(value);
+                    _applyExtractMode(ref, value);
                   }
                 : null,
           ),
@@ -100,4 +98,63 @@ class StorySettingsTile extends ConsumerWidget {
       ],
     );
   }
+}
+
+/// 当前「自动抽取候选」下拉值：`off` / `fixed5` / `adaptive5`。
+String _extractModeKey(Settings settings) {
+  final int rounds = settings.storyExtractEveryNRounds;
+  if (rounds <= 0) return 'off';
+  final String prefix = settings.storyExtractPolicy == StoryExtractPolicy.fixed
+      ? 'fixed'
+      : 'adaptive';
+  return '$prefix$rounds';
+}
+
+/// 下拉里出现的轮数：常用 3/5/10 + 当前值（兼容旧数据里的任意 1..20）。
+List<int> _extractRounds(Settings settings) {
+  final Set<int> values = <int>{
+    3,
+    5,
+    10,
+    if (settings.storyExtractEveryNRounds > 0)
+      settings.storyExtractEveryNRounds,
+  };
+  return values.toList()..sort();
+}
+
+/// 下拉项：关闭 + 固定轮数 + 自适应（轮数 = 最长兜底间隔）。
+Map<String, String> _extractModeItems(Settings settings) {
+  final Map<String, String> items = <String, String>{'off': '关闭'};
+  for (final int rounds in _extractRounds(settings)) {
+    items['fixed$rounds'] = '固定 $rounds 轮';
+  }
+  for (final int rounds in _extractRounds(settings)) {
+    items['adaptive$rounds'] = '自适应 $rounds 轮';
+  }
+  return items;
+}
+
+String _extractSubtitle(Settings settings) {
+  final int rounds = settings.storyExtractEveryNRounds;
+  if (rounds <= 0) return '已关闭：叙事态不会调用模型抽信念/词汇';
+  if (settings.storyExtractPolicy == StoryExtractPolicy.fixed) {
+    return '固定：每 $rounds 轮叙事抽一次（只进待批准列表，失败静默）';
+  }
+  return '自适应：按信息新颖度触发（最短隔 2 轮、最长 $rounds 轮兜底）；'
+      '候选只进待批准列表';
+}
+
+void _applyExtractMode(WidgetRef ref, String key) {
+  final SettingsController controller = ref.read(settingsProvider.notifier);
+  if (key == 'off') {
+    controller.setStoryExtractEveryNRounds(0);
+    return;
+  }
+  final bool fixed = key.startsWith('fixed');
+  final int rounds =
+      int.tryParse(key.replaceFirst(RegExp(r'^(fixed|adaptive)'), '')) ?? 5;
+  controller.setStoryExtractPolicy(
+    fixed ? StoryExtractPolicy.fixed : StoryExtractPolicy.adaptive,
+  );
+  controller.setStoryExtractEveryNRounds(rounds);
 }
