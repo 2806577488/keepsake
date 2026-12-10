@@ -41,15 +41,7 @@ String contextBudgetLabel(int keepRounds) =>
 /// 问「今年」时直接答错年份。这里只给**年月日 + 星期**，不给时分秒：
 /// 同一天内这行逐字节不变，前缀缓存不会被一分钟一次的时钟打断。
 String currentDateHint(DateTime now) {
-  const weekdays = <String>[
-    '星期一',
-    '星期二',
-    '星期三',
-    '星期四',
-    '星期五',
-    '星期六',
-    '星期日',
-  ];
+  const weekdays = <String>['星期一', '星期二', '星期三', '星期四', '星期五', '星期六', '星期日'];
   final weekday = weekdays[(now.weekday - 1).clamp(0, 6)];
   return '当前日期（设备本地时间）：${now.year}年${now.month}月${now.day}日 $weekday。'
       '涉及「今天」「今年」「现在」「最新」时以此为准；'
@@ -271,10 +263,16 @@ class ContextBuilder {
     const String codeLayoutHint =
         '排版约束（重要）：聊天页的代码块横向滚动、不换行；代码每行请控制在 52 个半角字符以内'
         '（约 26 个汉字宽）。超出请主动断行，命令过长就拆成多条命令。';
+    // v0.4.68：流程图/架构图用 Mermaid（App 会渲染成 SVG），不要用字符画。
+    const String diagramHint =
+        '图表输出：需要画流程图、架构图、关系图时，请用 ```mermaid 代码块'
+        '（flowchart TD / graph TD / sequenceDiagram 等），不要用 ASCII 字符画、'
+        '箭头拼图或普通代码块代替；节点文字保持简短。';
     // v0.4.46：设备本地日期接在固定文案之后、摘要之前——只按天变化，
     // 同一天内 system 前缀逐字节稳定，仍能吃到 provider 的前缀缓存。
     final dateHint = currentDateHint(now ?? this.now ?? DateTime.now());
-    final systemWithHint = '$baseSystem\n\n$codeLayoutHint\n\n$dateHint';
+    final systemWithHint =
+        '$baseSystem\n\n$codeLayoutHint\n\n$diagramHint\n\n$dateHint';
     final systemContent = summaryText == null
         ? systemWithHint
         : '$systemWithHint\n\n$summaryText';

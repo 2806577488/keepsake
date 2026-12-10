@@ -12,6 +12,7 @@ import 'package:permission_handler/permission_handler.dart';
 
 import 'api/provider_models.dart';
 import 'db/database.dart';
+import 'diagnostics_log.dart';
 import 'settings.dart';
 
 /// 生成诊断文本（只组装内容，不落盘；纯函数便于测试覆盖格式）。
@@ -140,6 +141,17 @@ Future<String> buildDiagnosticsText({
     }
   } catch (_) {
     // 路径读不到就跳过，不影响其它信息。
+  }
+
+  buffer
+    ..writeln()
+    ..writeln('最近错误（最多 ${DiagnosticsLog.maxEntries} 条，已脱敏）：');
+  if (DiagnosticsLog.isEmpty) {
+    buffer.writeln('  无');
+  } else {
+    for (final entry in DiagnosticsLog.snapshot()) {
+      buffer.writeln('  ${entry.line}');
+    }
   }
 
   return buffer.toString();

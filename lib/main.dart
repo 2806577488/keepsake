@@ -11,12 +11,15 @@
 /// `themeMode` 跟随设置），首页 = `SessionsScreen`（会话列表）。无路由表（`next-steps.md` §0）。
 library;
 
+import 'dart:ui';
+
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_localizations/flutter_localizations.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
+import 'core/diagnostics_log.dart';
 import 'core/providers.dart';
 import 'core/skin_tokens.dart';
 import 'core/theme.dart';
@@ -24,6 +27,21 @@ import 'features/sessions/sessions_screen.dart';
 
 Future<void> main() async {
   WidgetsFlutterBinding.ensureInitialized();
+
+  // v0.4.68：把框架异常也记进诊断环形缓冲（只在内存里，诊断包导出）。
+  final previousFlutterError = FlutterError.onError;
+  FlutterError.onError = (FlutterErrorDetails details) {
+    DiagnosticsLog.record(
+      'Flutter 异常',
+      error: details.exception,
+      stack: details.stack,
+    );
+    previousFlutterError?.call(details);
+  };
+  PlatformDispatcher.instance.onError = (Object error, StackTrace stack) {
+    DiagnosticsLog.record('未捕获异常', error: error, stack: stack);
+    return false;
+  };
 
   final prefs = await SharedPreferences.getInstance();
   final settingsStore = await SettingsStore.load(prefs);

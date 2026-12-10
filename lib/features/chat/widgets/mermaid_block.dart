@@ -23,6 +23,7 @@ import 'package:flutter/services.dart';
 import 'package:flutter_svg/flutter_svg.dart';
 import 'package:webview_flutter/webview_flutter.dart';
 
+import 'package:keepsake/core/diagnostics_log.dart';
 import 'package:keepsake/core/theme.dart';
 
 // ---------------------------------------------------------------------------
@@ -76,7 +77,9 @@ class KeepsakeMermaidBridge {
       }
       return MermaidRenderReply(
         id: id,
-        error: (error == null || error.trim().isEmpty) ? kMermaidErrorText : error,
+        error: (error == null || error.trim().isEmpty)
+            ? kMermaidErrorText
+            : error,
       );
     } catch (_) {
       return null;
@@ -106,7 +109,8 @@ class MermaidRenderReply {
   bool get ok => svg != null && svg!.trim().isNotEmpty;
 
   @override
-  String toString() => 'MermaidRenderReply($id, ${ok ? 'svg=${svg!.length}B' : 'error=$error'})';
+  String toString() =>
+      'MermaidRenderReply($id, ${ok ? 'svg=${svg!.length}B' : 'error=$error'})';
 }
 
 // ---------------------------------------------------------------------------
@@ -268,7 +272,9 @@ class _MermaidBlockState extends State<MermaidBlock> {
     if (!mounted || normalized.isEmpty) return;
     setState(() => _loading = true);
     try {
-      final svg = await _serialized<String>(() => _renderWithWebView(normalized));
+      final svg = await _serialized<String>(
+        () => _renderWithWebView(normalized),
+      );
       if (!mounted) return;
       _svgCache[normalized] = svg;
       _failureCache.remove(normalized);
@@ -277,7 +283,10 @@ class _MermaidBlockState extends State<MermaidBlock> {
       _failureCache[normalized] = '$kMermaidErrorText（渲染超时）';
       if (mounted) _apply(error: '$kMermaidErrorText（渲染超时）');
     } catch (error) {
-      final message = error is MermaidRenderException ? error.message : '$error';
+      DiagnosticsLog.record('Mermaid 渲染失败', error: error);
+      final message = error is MermaidRenderException
+          ? error.message
+          : '$error';
       _failureCache[normalized] = message;
       if (mounted) _apply(error: message);
     } finally {
@@ -326,7 +335,9 @@ class _MermaidBlockState extends State<MermaidBlock> {
     try {
       controller = WebViewController();
     } catch (error) {
-      throw MermaidRenderException('$kMermaidErrorText（当前环境不支持 WebView：$error）');
+      throw MermaidRenderException(
+        '$kMermaidErrorText（当前环境不支持 WebView：$error）',
+      );
     }
     try {
       await controller.setJavaScriptMode(JavaScriptMode.unrestricted);
@@ -359,7 +370,9 @@ class _MermaidBlockState extends State<MermaidBlock> {
     }
     final page = await _assetText(kMermaidPageAsset);
     final mermaidJs = await (_mermaidJsOnce ??= _assetText(kMermaidJsAsset));
-    final bridgeJs = await (_bridgeJsOnce ??= _assetText(kMermaidBridgeJsAsset));
+    final bridgeJs = await (_bridgeJsOnce ??= _assetText(
+      kMermaidBridgeJsAsset,
+    ));
     final inlined = _inlinePage(page, mermaidJs, bridgeJs);
     await controller.loadHtmlString(inlined, baseUrl: 'about:blank');
   }
@@ -386,8 +399,9 @@ class _MermaidBlockState extends State<MermaidBlock> {
     while (DateTime.now().isBefore(deadline)) {
       if (!mounted) throw MermaidRenderException('Mermaid 渲染被取消');
       try {
-        final result =
-            await controller.runJavaScriptReturningResult(KeepsakeMermaidBridge.readyProbeScript);
+        final result = await controller.runJavaScriptReturningResult(
+          KeepsakeMermaidBridge.readyProbeScript,
+        );
         if (result.toString().contains('ready')) return;
       } catch (_) {
         // 页面还在导航中，继续等。
@@ -398,14 +412,19 @@ class _MermaidBlockState extends State<MermaidBlock> {
   }
 
   /// 调用 `window.__keepsakeRender(id, code)` 并等待 JS 回执。
-  Future<MermaidRenderReply> _callRender(WebViewController controller, String code) async {
+  Future<MermaidRenderReply> _callRender(
+    WebViewController controller,
+    String code,
+  ) async {
     _attempt += 1;
     final id = 'm$_attempt-${DateTime.now().microsecondsSinceEpoch}';
     final completer = Completer<MermaidRenderReply>();
     _pending = completer;
     _pendingId = id;
     try {
-      await controller.runJavaScript(KeepsakeMermaidBridge.renderScript(id, code));
+      await controller.runJavaScript(
+        KeepsakeMermaidBridge.renderScript(id, code),
+      );
       return await completer.future.timeout(const Duration(seconds: 15));
     } finally {
       _pending = null;
@@ -437,7 +456,11 @@ class _MermaidBlockState extends State<MermaidBlock> {
       final height = _parseLength(_svgAttr(out, 'height'));
       if (width != null && height != null && width > 0 && height > 0) {
         viewBox = Rect.fromLTWH(0, 0, width, height);
-        out = _setSvgAttr(out, 'viewBox', '0 0 ${_formatNumber(width)} ${_formatNumber(height)}');
+        out = _setSvgAttr(
+          out,
+          'viewBox',
+          '0 0 ${_formatNumber(width)} ${_formatNumber(height)}',
+        );
       }
     }
     if (viewBox == null || viewBox.width <= 0 || viewBox.height <= 0) {
@@ -482,7 +505,9 @@ class _MermaidBlockState extends State<MermaidBlock> {
             const SizedBox(width: 10),
             Text(
               'Mermaid 图表渲染中…',
-              style: theme.textTheme.bodySmall?.copyWith(color: scheme.onSurfaceVariant),
+              style: theme.textTheme.bodySmall?.copyWith(
+                color: scheme.onSurfaceVariant,
+              ),
             ),
           ],
         ),
@@ -548,7 +573,8 @@ class _MermaidBlockState extends State<MermaidBlock> {
                     ),
                   ),
                 ),
-                errorBuilder: (_, _, _) => _fallbackCode(context, kMermaidErrorText),
+                errorBuilder: (_, _, _) =>
+                    _fallbackCode(context, kMermaidErrorText),
               ),
             ),
           ),
@@ -671,7 +697,10 @@ class _MermaidBlockState extends State<MermaidBlock> {
     return Container(
       clipBehavior: Clip.antiAlias,
       decoration: BoxDecoration(
-        color: Color.alphaBlend(scheme.error.withValues(alpha: 0.05), scheme.surface),
+        color: Color.alphaBlend(
+          scheme.error.withValues(alpha: 0.05),
+          scheme.surface,
+        ),
         borderRadius: s.rCard,
         border: Border.all(color: scheme.error.withValues(alpha: 0.4)),
       ),
@@ -684,7 +713,11 @@ class _MermaidBlockState extends State<MermaidBlock> {
             color: scheme.error.withValues(alpha: 0.06),
             child: Row(
               children: <Widget>[
-                Icon(Icons.account_tree_outlined, size: 15, color: scheme.error),
+                Icon(
+                  Icons.account_tree_outlined,
+                  size: 15,
+                  color: scheme.error,
+                ),
                 const SizedBox(width: 6),
                 Expanded(
                   child: Text(
@@ -704,7 +737,8 @@ class _MermaidBlockState extends State<MermaidBlock> {
               crossAxisAlignment: CrossAxisAlignment.start,
               mainAxisSize: MainAxisSize.min,
               children: <Widget>[
-                if (message.trim().isNotEmpty && message.trim() != kMermaidErrorText)
+                if (message.trim().isNotEmpty &&
+                    message.trim() != kMermaidErrorText)
                   Padding(
                     padding: const EdgeInsets.only(bottom: 6),
                     child: Text(
@@ -784,7 +818,8 @@ String? _svgAttr(String svg, String name) {
   if (start < 0) return null;
   final end = svg.indexOf('>', start);
   final header = end < 0 ? svg.substring(start) : svg.substring(start, end + 1);
-  final match = RegExp('$name\\s*=\\s*"([^"]*)"').firstMatch(header) ??
+  final match =
+      RegExp('$name\\s*=\\s*"([^"]*)"').firstMatch(header) ??
       RegExp("$name\\s*=\\s*'([^']*)'").firstMatch(header);
   return match?.group(1);
 }
@@ -798,8 +833,9 @@ String _setSvgAttr(String svg, String name, String value) {
   final header = svg.substring(start, end);
   final pattern = RegExp('$name\\s*=\\s*"[^"]*"');
   final replacement = '$name="${value.replaceAll('"', '&quot;')}"';
-  final updatedHeader =
-      pattern.hasMatch(header) ? header.replaceFirst(pattern, replacement) : '$header $replacement';
+  final updatedHeader = pattern.hasMatch(header)
+      ? header.replaceFirst(pattern, replacement)
+      : '$header $replacement';
   return svg.replaceRange(start, end, updatedHeader);
 }
 

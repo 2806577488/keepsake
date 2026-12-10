@@ -1,11 +1,17 @@
 import 'package:flutter_test/flutter_test.dart';
 import 'package:keepsake/core/db/database.dart';
 import 'package:keepsake/core/diagnostics.dart';
+import 'package:keepsake/core/diagnostics_log.dart';
 import 'package:keepsake/core/settings.dart';
 
 /// 诊断包单测（v0.4.39）：只验内容格式与"不泄露"。
 void main() {
   test('诊断文本包含版本/设置/会话数，且不含 API Key', () async {
+    DiagnosticsLog.clear();
+    DiagnosticsLog.record(
+      '测试错误',
+      error: Exception('Authorization: Bearer abc.def api_key=sk-1234567890'),
+    );
     final db = AppDatabase.memory();
     final settings = const Settings(
       providerId: 'deepseek',
@@ -28,9 +34,12 @@ void main() {
     expect(text.contains('实体字段抽取：关'), true);
     expect(text.contains('会话数：'), true);
 
-    // 绝不应该出现 Key 的值（这里只能断言没有常见的 key 形态）。
-    expect(text.contains('api_key'), false);
-    expect(text.contains('sk-'), false);
+    expect(text.contains('最近错误'), true);
+    expect(text.contains('测试错误'), true);
+    // Key 的原始值不能出现；脱敏占位符可以出现。
+    expect(text.contains('sk-1234567890'), false);
+    expect(text.contains('Bearer abc.def'), false);
+    expect(text.contains('api_key=***'), true);
   });
 
   test('设置 JSON 往返保留实体抽取轮数', () {

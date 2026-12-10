@@ -7,6 +7,7 @@ library;
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 
+import 'package:keepsake/core/diagnostics_log.dart';
 import 'package:keepsake/core/share/share_service.dart';
 import 'package:keepsake/core/theme.dart';
 import 'package:keepsake/core/ui/toast.dart';
@@ -28,6 +29,7 @@ Future<void> showShareSheet(
   try {
     await ShareService.share(target, payload);
   } on PlatformException catch (error) {
+    DiagnosticsLog.record('分享失败（${target.label}）', error: error);
     if (!context.mounted) return;
     if (error.code == 'NOT_INSTALLED' && target != ShareTarget.system) {
       showTopToast(context, '未安装${target.label}，已打开系统分享');

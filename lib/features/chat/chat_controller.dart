@@ -33,6 +33,7 @@ import '../../core/api/file_upload.dart';
 import '../../core/brain/brain_service.dart';
 import '../../core/brain/brain_store.dart';
 import '../../core/brain/brain_types.dart';
+import '../../core/diagnostics_log.dart';
 import '../../core/brain/brain_character.dart';
 import '../../core/brain/brain_competence.dart';
 import '../../core/brain/brain_entities.dart';
@@ -1285,6 +1286,7 @@ class ChatController extends Notifier<ChatUiState> {
         cancelOnError: false,
       );
     } catch (error) {
+      DiagnosticsLog.record('聊天请求失败', error: error, stack: StackTrace.current);
       _pendingError = error is ApiError ? error : null;
       final message = _errorMessageOf(error);
       _finalErrorText = message;
@@ -1849,6 +1851,7 @@ class ChatController extends Notifier<ChatUiState> {
         return;
       }
     }
+    DiagnosticsLog.record('聊天流式失败', error: error, stack: stackTrace);
     final message = _errorMessageOf(error);
     _finalErrorText = message;
     state = state.copyWith(error: message);

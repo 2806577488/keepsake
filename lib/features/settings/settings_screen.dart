@@ -36,6 +36,7 @@ import 'package:keepsake/core/brain/brain_competence.dart';
 import 'package:keepsake/core/brain/brain_types.dart';
 import 'package:keepsake/core/characters/card_backfill_task.dart';
 import 'package:keepsake/core/characters/card_cleanup_task.dart';
+import 'package:keepsake/core/diagnostics_log.dart';
 import 'package:keepsake/core/import/import_task.dart';
 import 'package:keepsake/core/providers.dart';
 import 'package:keepsake/core/search/search_config.dart';
@@ -1598,12 +1599,14 @@ class _UpdateTileState extends State<_UpdateTile> {
       }
       await _confirm(info);
     } on UpdateException catch (error) {
+      DiagnosticsLog.record('检查更新失败', error: error);
       debugPrint('检查更新失败（silent=$silent）：${error.message}');
       // H3：不再只 toast 一句「请求超时」——失败对话框里给「在浏览器打开」。
       if (!silent && mounted) {
         await _showFailureDialog(error.message, manualUrl: error.manualUrl);
       }
     } catch (error) {
+      DiagnosticsLog.record('检查更新异常', error: error, stack: StackTrace.current);
       debugPrint('检查更新异常（silent=$silent）：$error');
       if (!silent && mounted) {
         await _showFailureDialog('检查更新失败：$error');
@@ -1860,9 +1863,11 @@ class _UpdateTileState extends State<_UpdateTile> {
         await _openInBrowser(error.manualUrl ?? UpdateService.manualUrl);
       }
     } on UpdateException catch (error) {
+      DiagnosticsLog.record('下载更新失败', error: error);
       closeProgress();
       await _showFailureDialog(error.message, manualUrl: error.manualUrl);
     } catch (error) {
+      DiagnosticsLog.record('下载更新异常', error: error, stack: StackTrace.current);
       closeProgress();
       await _showFailureDialog('下载更新失败：$error');
     } finally {
