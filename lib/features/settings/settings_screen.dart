@@ -822,7 +822,8 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
                     '能力是**用户级**的（不随角色卡变）。证据最多把档位抬到"熟手"，'
                     '专家只能由你声明。档位只改说明深度/是否要一句确认；'
                     '硬安全（剂量上限、配伍禁忌、过敏禁忌）与档位无关，命中一律提示；'
-                    '不提供"拒绝"档。',
+                    '不提供"拒绝"档。每轮按用户消息自动匹配已声明的域；'
+                    '匹配不到时用 general。',
                     style: theme.textTheme.bodySmall,
                   ),
                   const SizedBox(height: 8),
@@ -918,7 +919,7 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
   }
 
   Future<bool> _declareNewCompetenceDomain(BrainService service) async {
-    final controller = TextEditingController(text: kDefaultCompetenceDomain);
+    final controller = TextEditingController();
     final domain = await showDialog<String>(
       context: context,
       builder: (dialogContext) => AlertDialog(
@@ -931,6 +932,7 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
           autofocus: true,
           decoration: const InputDecoration(
             hintText: '例：中医 / 法律 / 健身',
+            helperText: '会把消息关键词自动匹配到这个域；常用域有内置关键词',
             border: OutlineInputBorder(),
           ),
         ),

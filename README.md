@@ -2,7 +2,7 @@
 
 一个把 DeepSeek 网页对话「留」在本地的 Android 应用：导入导出、分支重生成、搜索、Markdown 与代码块、语音、角色卡。
 
-> 个人项目，MIT 许可。当前版本 **0.4.72**。
+> 个人项目，MIT 许可。当前版本 **0.4.73**。
 
 ## 功能
 
@@ -16,6 +16,7 @@
 - **应用内更新**：检查更新 → 系统安装器安装，装完由 `MY_PACKAGE_REPLACED` 广播自动回到 App。
 - **多平台**：OpenAI 兼容协议与 Anthropic `/v1/messages` 协议，支持 DeepSeek 及其他兼容平台；内置 **Kado** 预设（流式、思考、内置联网、内联图片）。
 - **GitHub 仓库读取**：聊天里贴 GitHub 链接，模型可用工具列目录、按行分页读代码/文档，不靠网页摘要；长文件/大目录都能续读。
+- **能力档位自动分域**：按当前用户消息在已声明的能力域里自动选域（内置中医/法律/编程/健身等关键词，也可自定义域名）；同会话可逐条切换，证据和护栏日志记到检测域，都不命中回落 `general`。
 
 ## Kado
 
@@ -26,7 +27,8 @@
 - **联网**：开启聊天页「联网搜索」时使用 Kado 服务端自动 `web_search`（不声明 DeepSeek 工具）；关闭时发 `x-kado-web-search: off`。
 - **图片**：仅支持 PNG/JPEG，本地图片内联成 `image_url` 的 base64 data URL（没有 Files API，不能发文档/音频）。单个请求体上限 2 MiB，超限会在本机先提示；尽量使用较小的图片或在相册里裁剪。
 - **每用户标识**：每个请求自动带稳定的 `safety_identifier`（本机随机平台实例 id，带 `keepsake_` 前缀；非 PII、跨会话不变）。
-- **不支持**：余额查询、ASR/TTS、远程图片 URL；App 内未使用 Responses / Decisions / Conversions 接口（前两组由文档实测脚本直接验证，转化上报未做成功路径测试）。Kado 返回的结构化 `kado_offer` 不单独渲染，正文里的赞助披露原样显示。
+- **广告过滤**：Kado 追加在回复末尾的 `Sponsored by Kado` / Discord 推广段与 `kado.so/r/` tracked 合作链接，会在客户端展示和落库前过滤（流式、非流式、工具轮均生效）；其它平台不动。`kado_offer` 结构化广告卡片不渲染。
+- **不支持**：余额查询、ASR/TTS、远程图片 URL；App 内未使用 Responses / Decisions / Conversions 接口（前两组由文档实测脚本直接验证，转化上报未做成功路径测试）。
 - **安全说明**：Kado 文档不建议把 `kado_live_...` Workspace Key 放进公开分发的客户端。本文的本地直连方式仅适合自用/测试；若要公开发布，请改用 Kado OAuth PKCE 或自建后端代理（本仓库暂未内置 OAuth）。
 - **文档功能实测**：`tool/kado_live_check.dart` 会真实调用平台（需要环境变量 `KADO_API_KEY`，密钥不入库）；最近一次结果与覆盖边界见 `docs/kado-support.md`。
 

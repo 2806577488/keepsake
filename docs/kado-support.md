@@ -83,7 +83,7 @@ dart run tool/kado_live_check.dart
 - **OAuth PKCE / External JWKS** 不在 Workspace Key 直连范围内，需要已注册 Client App / IdP；
   本次未实现也未实测。Kado 文档建议公开分发的移动端使用 OAuth PKCE 或后端代理；
   App 里的 Workspace Key 直连仅适合自用/测试，设置页已加提示。
-- **`kado_offer` 结构化广告卡片** 未渲染；App 会把模型正文照常显示（不剥离其中的赞助披露文字）。
+- **`kado_offer` 结构化广告卡片** 不渲染；正文里的赞助披露/推广尾巴由客户端广告过滤器去掉（见下方 0.4.73 更新）。
 - **BYOK、音频、Embeddings、Image Generation、Batch、Realtime** 等不是 Managed Free 的
   Kado Standard 能力或本 App 未使用，未作为已支持功能宣称。
 
@@ -107,3 +107,16 @@ flutter test
 `safety_identifier` 稳定且非 PII、思考/搜索请求体、SSE 正文/思考/usage/错误、
 image_url 内联与历史去重、2 MiB 预检、/models 元数据补齐，以及
 DeepSeek 原有 `thinking` 与服务端搜索工具的回归。
+
+## 0.4.73 更新：正文广告过滤
+
+- Kado 实测会在 `choices[].delta.content` / `message.content` 末尾追加自家推广：
+  `---` + `*Sponsored by Kado*：本次对话由 Kado 的免费 AI 推理支持…https://kado.so/g/discord-invite`，
+  或 `> 另外，…*（Sponsored by Kado）*…` 等变体。这些文字不是用户要的正文。
+- `lib/core/api/kado_ad_filter.dart` 在展示/落库前过滤：按行缓冲，整行判断（避免 `> 另外，…（Sponsored by Kado）`
+  的前半句先流给 UI）；剔除广告前的空行/分隔线；识别到推广后丢弃该行及其后的推广内容。
+  支持 `Sponsored by Kado`、Kado 自推广 Discord 链接、`kado.so/r/` / `api.kado.so/r/` tracked 合作链接。
+- 接入 `OpenAiClient` 的全部正文路径：普通 SSE、客户端工具/GitHub 轮次 SSE、非流式回退、非流式 JSON。
+  只对 Kado 生效；其它平台原样输出；思考 `reasoning_content` 不改。
+- 验证：`test/kado_ad_filter_test.dart` 15 个离线测试（真实广告四变体、逐字符切分流、多行广告、正常引用/代码块保留、非 Kado 对照、`_roundFromSse`/非流式/`_sseEvents` 接入）；
+  真实 Kado 请求两条（普通问答、商业推荐）经 `OpenAiClient` 输出均为 0 广告泄漏。原始响应实测确有广告尾巴。

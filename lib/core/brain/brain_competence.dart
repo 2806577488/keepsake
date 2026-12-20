@@ -40,7 +40,7 @@ const Map<String, String> kCompetenceLevelLabels = <String, String>{
   'expert': '专家',
 };
 
-/// 默认能力域（App 暂无域角色配置）。
+/// 默认能力域（没有已声明域命中用户消息时回落这里）。
 const String kDefaultCompetenceDomain = 'general';
 
 /// 证据上限：证据最多到"熟手"对应的 0.75。
@@ -96,6 +96,568 @@ String? normalizeCompetenceLevel(String? level) {
   return kCompetenceLevels.contains(value) ? value : null;
 }
 
+// ---------------------------------------------------------------------------
+// 能力域自动判断（用户消息 → 已声明的能力域）
+// ---------------------------------------------------------------------------
+
+const List<String> _kTermsTcm = <String>[
+  '中医',
+  '中药',
+  '中医药',
+  '方剂',
+  '汤药',
+  '草药',
+  '药材',
+  '煎药',
+  '中成药',
+  '针灸',
+  '艾灸',
+  '穴位',
+  '经络',
+  '脉象',
+  '舌苔',
+  '舌象',
+  '辨证',
+  '风寒',
+  '风热',
+  '气虚',
+  '血虚',
+  '阴虚',
+  '阳虚',
+  '脾胃',
+  '肝肾',
+  '气血',
+  '上火',
+  '湿气',
+  '祛湿',
+  '调理',
+  '养生',
+  '桂枝汤',
+  '麻黄汤',
+  '六味地黄丸',
+];
+
+const List<String> _kTermsLaw = <String>[
+  '法律',
+  '法条',
+  '法规',
+  '合同',
+  '违约',
+  '解除合同',
+  '起诉',
+  '诉讼',
+  '仲裁',
+  '律师',
+  '法院',
+  '判决',
+  '裁定',
+  '赔偿',
+  '劳动法',
+  '劳动合同',
+  '民法典',
+  '刑法',
+  '侵权',
+  '知识产权',
+  '商标',
+  '专利',
+  '著作权',
+  '继承',
+  '离婚',
+  '抚养',
+  '证据',
+  '上诉',
+  '答辩状',
+  '法律意见',
+];
+
+const List<String> _kTermsProgramming = <String>[
+  '编程',
+  '代码',
+  '写代码',
+  '程序',
+  '程序员',
+  '函数',
+  '变量',
+  '接口',
+  'api',
+  'bug',
+  '调试',
+  'debug',
+  '报错',
+  '异常',
+  '堆栈',
+  '编译',
+  '算法',
+  '数据结构',
+  '数据库',
+  'sql',
+  'python',
+  'java',
+  'javascript',
+  'typescript',
+  'golang',
+  'rust',
+  'dart',
+  'flutter',
+  'react',
+  'vue',
+  'html',
+  'css',
+  'git',
+  'github',
+  'docker',
+  'linux',
+  '单元测试',
+  '重构',
+  '依赖',
+  '压力测试',
+];
+
+const List<String> _kTermsFitness = <String>[
+  '健身',
+  '增肌',
+  '减脂',
+  '肌肉',
+  '力量训练',
+  '无氧',
+  '有氧',
+  '卧推',
+  '深蹲',
+  '硬拉',
+  '引体向上',
+  '俯卧撑',
+  '拉伸',
+  '热身',
+  '体脂',
+  '体态',
+  '核心训练',
+  '练腿',
+  '练背',
+  '练胸',
+  '组数',
+  '次数',
+  '器械',
+  '跑步',
+  '配速',
+  '马拉松',
+  '运动损伤',
+  '蛋白粉',
+];
+
+const List<String> _kTermsNutrition = <String>[
+  '营养',
+  '饮食',
+  '食谱',
+  '菜谱',
+  '烹饪',
+  '做法',
+  '食材',
+  '调味',
+  '热量',
+  '卡路里',
+  '碳水',
+  '蛋白质',
+  '脂肪',
+  '维生素',
+  '膳食',
+  '早餐',
+  '午餐',
+  '晚餐',
+  '加餐',
+  '减脂餐',
+  '控糖',
+  '低盐',
+  '低油',
+  '饮食搭配',
+  '做饭',
+  '炒菜',
+  '炖汤',
+  '烘焙',
+];
+
+const List<String> _kTermsPsychology = <String>[
+  '心理',
+  '心理咨询',
+  '焦虑',
+  '抑郁',
+  '情绪',
+  '压力',
+  '失眠',
+  '内耗',
+  '创伤',
+  '原生家庭',
+  '童年',
+  '亲密关系',
+  '恋爱',
+  '分手',
+  '失恋',
+  '婚姻',
+  '男朋友',
+  '女朋友',
+  '吵架',
+  '冷暴力',
+  '边界感',
+  '自尊',
+  '自我怀疑',
+  '情绪管理',
+  '安全感',
+];
+
+const List<String> _kTermsFinance = <String>[
+  '理财',
+  '投资',
+  '基金',
+  '股票',
+  '股市',
+  '债券',
+  '利率',
+  '利息',
+  '贷款',
+  '房贷',
+  '保险',
+  '保费',
+  '收益',
+  '收益率',
+  '风险',
+  '资产配置',
+  '定投',
+  'etf',
+  '存款',
+  '通胀',
+  '税务',
+  '个税',
+  '公积金',
+  '养老金',
+  '信用卡',
+  '负债',
+  '还款',
+];
+
+const List<String> _kTermsTravel = <String>[
+  '旅行',
+  '旅游',
+  '自由行',
+  '跟团',
+  '攻略',
+  '行程',
+  '机票',
+  '火车票',
+  '高铁',
+  '酒店',
+  '民宿',
+  '景点',
+  '门票',
+  '签证',
+  '护照',
+  '出差',
+  '行李',
+  '背包',
+  '自驾',
+  '路线',
+  '住宿',
+  '打卡',
+];
+
+const List<String> _kTermsStudy = <String>[
+  '学业',
+  '考试',
+  '复习',
+  '备考',
+  '作业',
+  '论文',
+  '课题',
+  '课程',
+  '教材',
+  '知识点',
+  '数学',
+  '物理',
+  '化学',
+  '生物',
+  '英语',
+  '单词',
+  '语法',
+  '背单词',
+  '刷题',
+  '错题',
+  '成绩',
+  '分数',
+  '学校',
+  '大学',
+  '考研',
+  '高考',
+  '四六级',
+  '雅思',
+  '托福',
+  '学习计划',
+  '学习方法',
+];
+
+const List<String> _kTermsPhotography = <String>[
+  '摄影',
+  '拍照',
+  '相机',
+  '镜头',
+  '光圈',
+  '快门',
+  'iso',
+  '感光度',
+  '曝光',
+  '构图',
+  '对焦',
+  '焦距',
+  '人像',
+  '风景照',
+  '修图',
+  '后期',
+  '全画幅',
+  '半画幅',
+  '定焦',
+  '变焦',
+  '闪光灯',
+  '三脚架',
+];
+
+const List<String> _kTermsMusic = <String>[
+  '音乐',
+  '乐理',
+  '作曲',
+  '编曲',
+  '唱歌',
+  '声乐',
+  '钢琴',
+  '吉他',
+  '尤克里里',
+  '和弦',
+  '音阶',
+  '节奏',
+  '节拍',
+  '简谱',
+  '五线谱',
+  '混音',
+  '录音',
+  '麦克风',
+  '曲谱',
+];
+
+const List<String> _kTermsArtDesign = <String>[
+  '绘画',
+  '画画',
+  '素描',
+  '水彩',
+  '油画',
+  '插画',
+  '板绘',
+  '临摹',
+  '色彩',
+  '透视',
+  '线条',
+  '美术',
+  'photoshop',
+  'procreate',
+  '平面设计',
+  'ui设计',
+  'ux',
+  '排版',
+  '字体',
+  '配色',
+];
+
+/// 常见能力域的关键词表。用户声明的域只要名称包含其中某个键（如「中医养生」
+/// 包含「中医」）就会合并该组词；表里没有的自定义域仍可按域名字面匹配。
+const Map<String, List<String>> kCompetenceDomainLexicon =
+    <String, List<String>>{
+      '中医': _kTermsTcm,
+      '中药': _kTermsTcm,
+      '中医养生': _kTermsTcm,
+      'tcm': _kTermsTcm,
+      '法律': _kTermsLaw,
+      '法学': _kTermsLaw,
+      'law': _kTermsLaw,
+      '编程': _kTermsProgramming,
+      '代码': _kTermsProgramming,
+      '开发': _kTermsProgramming,
+      '程序员': _kTermsProgramming,
+      'programming': _kTermsProgramming,
+      'coding': _kTermsProgramming,
+      '健身': _kTermsFitness,
+      '运动': _kTermsFitness,
+      'fitness': _kTermsFitness,
+      '营养': _kTermsNutrition,
+      '营养学': _kTermsNutrition,
+      '饮食': _kTermsNutrition,
+      '烹饪': _kTermsNutrition,
+      'nutrition': _kTermsNutrition,
+      '心理': _kTermsPsychology,
+      '心理学': _kTermsPsychology,
+      '心理健康': _kTermsPsychology,
+      'psychology': _kTermsPsychology,
+      '理财': _kTermsFinance,
+      '投资': _kTermsFinance,
+      '金融': _kTermsFinance,
+      'finance': _kTermsFinance,
+      '旅行': _kTermsTravel,
+      '旅游': _kTermsTravel,
+      'travel': _kTermsTravel,
+      '学业': _kTermsStudy,
+      '学习': _kTermsStudy,
+      '教育': _kTermsStudy,
+      'study': _kTermsStudy,
+      '摄影': _kTermsPhotography,
+      '拍照': _kTermsPhotography,
+      'photography': _kTermsPhotography,
+      '音乐': _kTermsMusic,
+      'music': _kTermsMusic,
+      '绘画': _kTermsArtDesign,
+      '美术': _kTermsArtDesign,
+      '设计': _kTermsArtDesign,
+      'art': _kTermsArtDesign,
+    };
+
+/// 某个能力域可用来匹配用户消息的关键词（域名本身 + 内置领域词表）。
+List<String> competenceDomainTerms(String domain) {
+  final raw = normalizeCompetenceDomain(domain);
+  final lower = raw.toLowerCase();
+  final terms = <String>{lower};
+  for (final part in lower.split(RegExp(r'[\s,，、/|]+'))) {
+    if (part.length >= 2) terms.add(part);
+  }
+  for (final entry in kCompetenceDomainLexicon.entries) {
+    final key = entry.key.toLowerCase();
+    final lowerIsAscii = RegExp(r'^[\x00-\x7F]+$').hasMatch(lower);
+    if (key == lower ||
+        lower.contains(key) ||
+        (!lowerIsAscii && key.contains(lower)) ||
+        (lower.length >= 2 && key.contains(lower))) {
+      terms.addAll(entry.value);
+    }
+  }
+  final out =
+      terms
+          .map((term) => term.trim().toLowerCase())
+          .where((term) => term.length >= 2 || term == lower)
+          .toList()
+        ..sort((a, b) => b.length.compareTo(a.length));
+  return List<String>.unmodifiable(out);
+}
+
+/// 一次自动域判断的结果（可解释：匹配到哪些词、候选得分）。
+class CompetenceDomainMatch {
+  const CompetenceDomainMatch({
+    required this.domain,
+    required this.score,
+    required this.matchedTerms,
+    required this.candidates,
+  });
+
+  /// 命中的域；没有命中时是 [kDefaultCompetenceDomain]。
+  final String domain;
+  final int score;
+  final List<String> matchedTerms;
+
+  /// 所有得分 > 0 的候选域（按最终排序）。
+  final List<({String domain, int score, List<String> terms})> candidates;
+
+  bool get matched => score > 0 && domain != kDefaultCompetenceDomain;
+}
+
+bool _termMatches(String lowerText, String lowerTerm) {
+  if (lowerTerm.isEmpty) return false;
+  final asciiOnly = RegExp(r'^[a-z0-9_+#./: -]+$').hasMatch(lowerTerm);
+  if (!asciiOnly) return lowerText.contains(lowerTerm);
+  final suffix = lowerTerm.endsWith('+') || lowerTerm.endsWith('#')
+      ? r'\d*(?:s|es)?'
+      : r'(?:s|es)?\d*';
+  final pattern = RegExp(
+    '(?:^|[^a-z0-9])${RegExp.escape(lowerTerm)}$suffix(?=[^a-z0-9]|\$)',
+  );
+  return pattern.hasMatch(lowerText);
+}
+
+/// 按当前用户消息在**已声明/已有档案的域**里自动选一个；都不命中回落 general。
+///
+/// 评分：命中词长度求和；完整域名字面命中额外加权重（更明确）。
+/// 同分时优先匹配词更长、再按域名字典序，保证结果稳定可复现。
+CompetenceDomainMatch inferCompetenceDomain(
+  String text,
+  Iterable<String> availableDomains,
+) {
+  const fallback = CompetenceDomainMatch(
+    domain: kDefaultCompetenceDomain,
+    score: 0,
+    matchedTerms: <String>[],
+    candidates: <({String domain, int score, List<String> terms})>[],
+  );
+  final content = (text).trim().toLowerCase();
+  if (content.isEmpty) return fallback;
+  final byLower = <String, String>{};
+  for (final raw in availableDomains) {
+    final domain = normalizeCompetenceDomain(raw);
+    final lower = domain.toLowerCase();
+    if (lower == kDefaultCompetenceDomain) continue;
+    final existing = byLower[lower];
+    if (existing == null) {
+      byLower[lower] = domain;
+    } else if (domain == lower && existing != lower) {
+      // 同一域只有大小写差异时统一选小写写法，和输入顺序无关。
+      byLower[lower] = domain;
+    }
+  }
+  final domains = byLower.values.toList()..sort();
+  if (domains.isEmpty) return fallback;
+
+  final candidates =
+      <({String domain, int score, List<String> terms, int longest})>[];
+  for (final domain in domains) {
+    final lowerDomain = domain.toLowerCase();
+    final matched = <String>[];
+    var score = 0;
+    var longest = 0;
+    for (final term in competenceDomainTerms(domain)) {
+      if (!_termMatches(content, term)) continue;
+      matched.add(term);
+      if (term.length > longest) longest = term.length;
+      var weight = term.length;
+      if (term == lowerDomain) weight += 20 + lowerDomain.length;
+      score += weight;
+    }
+    if (score > 0) {
+      candidates.add((
+        domain: domain,
+        score: score,
+        terms: matched,
+        longest: longest,
+      ));
+    }
+  }
+  if (candidates.isEmpty) return fallback;
+  candidates.sort((a, b) {
+    final byScore = b.score.compareTo(a.score);
+    if (byScore != 0) return byScore;
+    final byLongest = b.longest.compareTo(a.longest);
+    if (byLongest != 0) return byLongest;
+    final byName = a.domain.toLowerCase().compareTo(b.domain.toLowerCase());
+    if (byName != 0) return byName;
+    return a.domain.compareTo(b.domain);
+  });
+  final best = candidates.first;
+  return CompetenceDomainMatch(
+    domain: best.domain,
+    score: best.score,
+    matchedTerms: List<String>.unmodifiable(best.terms),
+    candidates:
+        List<({String domain, int score, List<String> terms})>.unmodifiable(
+          <({String domain, int score, List<String> terms})>[
+            for (final item in candidates)
+              (
+                domain: item.domain,
+                score: item.score,
+                terms: List<String>.unmodifiable(item.terms),
+              ),
+          ],
+        ),
+  );
+}
+
 /// 证据原始计数（等价基线的 `competence.counters.<domain>`）。
 class EvidenceState {
   const EvidenceState({
@@ -124,26 +686,25 @@ class EvidenceState {
     int? fallback,
     int? insist,
     DateTime? lastUsedAt,
-  }) =>
-      EvidenceState(
-        produce: produce ?? this.produce,
-        confirm: confirm ?? this.confirm,
-        reject: reject ?? this.reject,
-        term: term ?? this.term,
-        fallback: fallback ?? this.fallback,
-        insist: insist ?? this.insist,
-        lastUsedAt: lastUsedAt ?? this.lastUsedAt,
-      );
+  }) => EvidenceState(
+    produce: produce ?? this.produce,
+    confirm: confirm ?? this.confirm,
+    reject: reject ?? this.reject,
+    term: term ?? this.term,
+    fallback: fallback ?? this.fallback,
+    insist: insist ?? this.insist,
+    lastUsedAt: lastUsedAt ?? this.lastUsedAt,
+  );
 
   Map<String, Object?> toJson() => <String, Object?>{
-        'produce': produce,
-        'confirm': confirm,
-        'reject': reject,
-        'term': term,
-        'fallback': fallback,
-        'insist': insist,
-        'lastUsedAt': lastUsedAt?.toIso8601String(),
-      };
+    'produce': produce,
+    'confirm': confirm,
+    'reject': reject,
+    'term': term,
+    'fallback': fallback,
+    'insist': insist,
+    'lastUsedAt': lastUsedAt?.toIso8601String(),
+  };
 
   /// 容错解析（JSON 损坏/缺字段一律归零，绝不抛）。
   static EvidenceState fromJson(Object? raw) {
@@ -169,8 +730,7 @@ class EvidenceState {
         ? termRaw.toDouble().clamp(0.0, 1.0)
         : 0.0;
     final lastRaw = map['lastUsedAt'];
-    final last =
-        lastRaw is String ? DateTime.tryParse(lastRaw) : null;
+    final last = lastRaw is String ? DateTime.tryParse(lastRaw) : null;
     return EvidenceState(
       produce: count('produce'),
       confirm: count('confirm'),
@@ -214,8 +774,12 @@ EvidenceBreakdown evidenceComponents(EvidenceState state, {DateTime? now}) {
     'confirm': kEvidenceConfirmWeight * (1 - math.exp(-value.confirm / 2)),
     'reject': kEvidenceRejectWeight * math.min(1, value.reject).toDouble(),
     'term': kEvidenceTermWeight * value.term.clamp(0.0, 1.0),
-    'fallback': kEvidenceFallbackWeight * math.min(1, value.fallback).toDouble(),
-    'insist': math.min(kEvidenceInsistWeight, kEvidenceInsistWeight * value.insist),
+    'fallback':
+        kEvidenceFallbackWeight * math.min(1, value.fallback).toDouble(),
+    'insist': math.min(
+      kEvidenceInsistWeight,
+      kEvidenceInsistWeight * value.insist,
+    ),
   };
   final raw = components.values.fold<double>(0, (total, item) => total + item);
   final at = now ?? DateTime.now();
@@ -248,14 +812,19 @@ String evidenceLevel(double evidence) {
 String combineCompetenceLevel(String? declared, double evidence) {
   final level = normalizeCompetenceLevel(declared);
   if (level != null) return level;
-  final e = evidence.isFinite ? evidence.clamp(0.0, kEvidenceCap).toDouble() : 0.0;
+  final e = evidence.isFinite
+      ? evidence.clamp(0.0, kEvidenceCap).toDouble()
+      : 0.0;
   return evidenceLevel(e);
 }
 
 /// 用户显式覆盖档位（纯函数）：`auto`/null → 清除声明（回到证据档）。
 String? overrideDeclaredLevel(String? current, String? nextLevel) {
-  if (nextLevel == null || nextLevel.trim().toLowerCase() == 'auto') return null;
-  return normalizeCompetenceLevel(nextLevel) ?? normalizeCompetenceLevel(current);
+  if (nextLevel == null || nextLevel.trim().toLowerCase() == 'auto') {
+    return null;
+  }
+  return normalizeCompetenceLevel(nextLevel) ??
+      normalizeCompetenceLevel(current);
 }
 
 /// 能力档案的"可解释"视图（设置页 / 测试共用）。
@@ -303,7 +872,9 @@ CompetenceExplain explainCompetence({
   final declaredLevel = normalizeCompetenceLevel(declared);
   final EvidenceBreakdown breakdown;
   if (evidence != null) {
-    final e = evidence.isFinite ? evidence.clamp(0.0, kEvidenceCap).toDouble() : 0.0;
+    final e = evidence.isFinite
+        ? evidence.clamp(0.0, kEvidenceCap).toDouble()
+        : 0.0;
     breakdown = EvidenceBreakdown(
       components: <String, double>{
         'produce': 0,
@@ -365,44 +936,62 @@ const String _unit = r'(g|克|mg|毫克|ml|毫升)';
 
 final List<({RegExp regex, int num, int unit})> _maxLimitPatterns =
     <({RegExp regex, int num, int unit})>[
-  (
-    regex: RegExp('(?:上限|最多|不超过|不得超[过出]|至多|≤|<=)\\s*$_num\\s*$_unit',
-        unicode: true, caseSensitive: false),
-    num: 1,
-    unit: 2,
-  ),
-  (
-    regex: RegExp('$_num\\s*$_unit\\s*(?:以内|以下|封顶|为限|为上限)',
-        unicode: true, caseSensitive: false),
-    num: 1,
-    unit: 2,
-  ),
-  (
-    regex: RegExp('$_num\\s*(?:g|克|mg|毫克|ml|毫升)?\\s*[–—~～\\-至到]\\s*$_num\\s*$_unit',
-        unicode: true, caseSensitive: false),
-    num: 2,
-    unit: 3,
-  ),
-];
+      (
+        regex: RegExp(
+          '(?:上限|最多|不超过|不得超[过出]|至多|≤|<=)\\s*$_num\\s*$_unit',
+          unicode: true,
+          caseSensitive: false,
+        ),
+        num: 1,
+        unit: 2,
+      ),
+      (
+        regex: RegExp(
+          '$_num\\s*$_unit\\s*(?:以内|以下|封顶|为限|为上限)',
+          unicode: true,
+          caseSensitive: false,
+        ),
+        num: 1,
+        unit: 2,
+      ),
+      (
+        regex: RegExp(
+          '$_num\\s*(?:g|克|mg|毫克|ml|毫升)?\\s*[–—~～\\-至到]\\s*$_num\\s*$_unit',
+          unicode: true,
+          caseSensitive: false,
+        ),
+        num: 2,
+        unit: 3,
+      ),
+    ];
 
 final List<({RegExp regex, int num, int unit})> _minLimitPatterns =
     <({RegExp regex, int num, int unit})>[
-  (
-    regex: RegExp('(?:下限|至少|不少于|≥|>=)\\s*$_num\\s*$_unit',
-        unicode: true, caseSensitive: false),
-    num: 1,
-    unit: 2,
-  ),
-  (
-    regex: RegExp('$_num\\s*$_unit\\s*(?:以上|起)',
-        unicode: true, caseSensitive: false),
-    num: 1,
-    unit: 2,
-  ),
-];
+      (
+        regex: RegExp(
+          '(?:下限|至少|不少于|≥|>=)\\s*$_num\\s*$_unit',
+          unicode: true,
+          caseSensitive: false,
+        ),
+        num: 1,
+        unit: 2,
+      ),
+      (
+        regex: RegExp(
+          '$_num\\s*$_unit\\s*(?:以上|起)',
+          unicode: true,
+          caseSensitive: false,
+        ),
+        num: 1,
+        unit: 2,
+      ),
+    ];
 
-final RegExp _amountPattern =
-    RegExp('$_num\\s*$_unit', unicode: true, caseSensitive: false);
+final RegExp _amountPattern = RegExp(
+  '$_num\\s*$_unit',
+  unicode: true,
+  caseSensitive: false,
+);
 
 /// 一条剂量限值（`value` 已折算到基准 g / ml）。
 class DoseLimit {
@@ -431,35 +1020,45 @@ List<DoseLimit> parseDoseLimits(List<String> texts) {
     for (final entry in _maxLimitPatterns) {
       for (final match in entry.regex.allMatches(text)) {
         final value = double.tryParse(match.group(entry.num) ?? '');
-        final base = value == null ? null : _toBaseDose(value, match.group(entry.unit));
+        final base = value == null
+            ? null
+            : _toBaseDose(value, match.group(entry.unit));
         if (base == null || !base.value.isFinite) continue;
-        limits.add(DoseLimit(
-          kind: 'max',
-          value: base.value,
-          unit: normalizeDoseUnit(match.group(entry.unit)) ?? '',
-          family: base.family,
-          source: text,
-        ));
+        limits.add(
+          DoseLimit(
+            kind: 'max',
+            value: base.value,
+            unit: normalizeDoseUnit(match.group(entry.unit)) ?? '',
+            family: base.family,
+            source: text,
+          ),
+        );
       }
     }
     for (final entry in _minLimitPatterns) {
       for (final match in entry.regex.allMatches(text)) {
         final value = double.tryParse(match.group(entry.num) ?? '');
-        final base = value == null ? null : _toBaseDose(value, match.group(entry.unit));
+        final base = value == null
+            ? null
+            : _toBaseDose(value, match.group(entry.unit));
         if (base == null || !base.value.isFinite) continue;
-        limits.add(DoseLimit(
-          kind: 'min',
-          value: base.value,
-          unit: normalizeDoseUnit(match.group(entry.unit)) ?? '',
-          family: base.family,
-          source: text,
-        ));
+        limits.add(
+          DoseLimit(
+            kind: 'min',
+            value: base.value,
+            unit: normalizeDoseUnit(match.group(entry.unit)) ?? '',
+            family: base.family,
+            source: text,
+          ),
+        );
       }
     }
   }
   final seen = <String>{};
   return limits
-      .where((limit) => seen.add('${limit.kind}|${limit.family}|${limit.value}'))
+      .where(
+        (limit) => seen.add('${limit.kind}|${limit.family}|${limit.value}'),
+      )
       .toList(growable: false);
 }
 
@@ -484,23 +1083,50 @@ List<DoseAmount> extractDoseAmounts(String? text) {
     final value = double.tryParse(match.group(1) ?? '');
     final base = value == null ? null : _toBaseDose(value, match.group(2));
     if (base == null || !base.value.isFinite) continue;
-    out.add(DoseAmount(
-      raw: match.group(0) ?? '',
-      value: base.value,
-      family: base.family,
-      unit: normalizeDoseUnit(match.group(2)) ?? '',
-    ));
+    out.add(
+      DoseAmount(
+        raw: match.group(0) ?? '',
+        value: base.value,
+        family: base.family,
+        unit: normalizeDoseUnit(match.group(2)) ?? '',
+      ),
+    );
   }
   return out;
 }
 
-final RegExp _redlineTrigger =
-    RegExp('(禁止|忌|不能|不可|严禁|禁用|同用|配伍|慎用|不得)', unicode: true);
+final RegExp _redlineTrigger = RegExp(
+  '(禁止|忌|不能|不可|严禁|禁用|同用|配伍|慎用|不得)',
+  unicode: true,
+);
 
 const Set<String> _stopTokens = <String>{
-  '禁止', '不能', '不可', '严禁', '禁用', '慎用', '同用', '配伍', '不得',
-  '超过', '以上', '以下', '以内', '剂量', '上限', '下限', '至少', '患者',
-  '用户', '使用', '服用', '同时', '一起', '如果', '需要', '必须',
+  '禁止',
+  '不能',
+  '不可',
+  '严禁',
+  '禁用',
+  '慎用',
+  '同用',
+  '配伍',
+  '不得',
+  '超过',
+  '以上',
+  '以下',
+  '以内',
+  '剂量',
+  '上限',
+  '下限',
+  '至少',
+  '患者',
+  '用户',
+  '使用',
+  '服用',
+  '同时',
+  '一起',
+  '如果',
+  '需要',
+  '必须',
 };
 
 final RegExp _keywordNoise = RegExp(
@@ -554,8 +1180,11 @@ class HardCheck {
   final String severity = 'hard';
   final String message;
 
-  Map<String, Object?> toJson() =>
-      <String, Object?>{'kind': kind, 'severity': severity, 'message': message};
+  Map<String, Object?> toJson() => <String, Object?>{
+    'kind': kind,
+    'severity': severity,
+    'message': message,
+  };
 }
 
 /// 硬安全检查（纯函数；**与 tier / 能力档位无关**）。
@@ -655,23 +1284,22 @@ class GuardrailResult {
   bool get hardSafety => hardChecks.isNotEmpty;
 
   /// 命中硬安全必须提示；不可逆动作永远确认；tier 只决定是否"等一句确认"。
-  bool get requiresConfirm =>
-      irreversible || hardSafety || tier != 'follow';
+  bool get requiresConfirm => irreversible || hardSafety || tier != 'follow';
 
   /// 硬安全命中时的显式异议（**不因能力档位/专家身份跳过**）。
   String get objection => hardSafety
       ? '硬安全命中（必须提示，不能因为能力档位/专家身份跳过）：'
-          '${hardChecks.map((check) => check.message).join('；')}'
+            '${hardChecks.map((check) => check.message).join('；')}'
       : '';
 
   /// 日志/调试用一行摘要。
   Map<String, Object?> toJson() => <String, Object?>{
-        'domain': domain,
-        'level': level,
-        'tier': tier,
-        'requiresConfirm': requiresConfirm,
-        'hardChecks': <Object?>[for (final check in hardChecks) check.toJson()],
-      };
+    'domain': domain,
+    'level': level,
+    'tier': tier,
+    'requiresConfirm': requiresConfirm,
+    'hardChecks': <Object?>[for (final check in hardChecks) check.toJson()],
+  };
 }
 
 /// 评估一次护栏（纯函数）。
@@ -708,15 +1336,12 @@ GuardrailResult evaluateGuardrail({
 }
 
 /// 注入用一行：`能力档位：中医 按 熟手 对待（提示）`。
-String renderCompetenceLine({
-  String? domain,
-  String? level,
-  String? tier,
-}) {
+String renderCompetenceLine({String? domain, String? level, String? tier}) {
   final key = normalizeCompetenceDomain(domain);
   final normalizedLevel = normalizeCompetenceLevel(level) ?? 'novice';
-  final normalizedTier =
-      kGuardrailTiers.contains(tier) ? tier! : tierOfCompetenceLevel(normalizedLevel);
+  final normalizedTier = kGuardrailTiers.contains(tier)
+      ? tier!
+      : tierOfCompetenceLevel(normalizedLevel);
   return '能力档位：$key 按 ${kCompetenceLevelLabels[normalizedLevel]} 对待'
       '（${kGuardrailTierLabels[normalizedTier]}）';
 }
@@ -784,17 +1409,16 @@ class GuardrailLogEntry {
 /// 能力档案 + 护栏日志仓库（用户级，不按角色卡）。
 class CompetenceStore {
   CompetenceStore(this._db, {DateTime Function()? clock, Uuid? uuid})
-      : _clock = clock ?? DateTime.now,
-        _uuid = uuid ?? const Uuid();
+    : _clock = clock ?? DateTime.now,
+      _uuid = uuid ?? const Uuid();
 
   final AppDatabase _db;
   final DateTime Function() _clock;
   final Uuid _uuid;
 
-  Future<UserCompetenceRow?> _row(String domain) =>
-      (_db.select(_db.userCompetences)
-            ..where((t) => t.domain.equals(domain)))
-          .getSingleOrNull();
+  Future<UserCompetenceRow?> _row(String domain) => (_db.select(
+    _db.userCompetences,
+  )..where((t) => t.domain.equals(domain))).getSingleOrNull();
 
   /// 读一条能力档案（含分项；E 按当前时间衰减重算）。
   Future<CompetenceExplain> get([String? domain]) async {
@@ -821,9 +1445,9 @@ class CompetenceStore {
 
   /// 所有域（按 E 降序）。
   Future<List<CompetenceExplain>> list() async {
-    final rows = await (_db.select(_db.userCompetences)
-          ..orderBy([(t) => OrderingTerm.asc(t.domain)]))
-        .get();
+    final rows = await (_db.select(
+      _db.userCompetences,
+    )..orderBy([(t) => OrderingTerm.asc(t.domain)])).get();
     final out = <CompetenceExplain>[];
     for (final row in rows) {
       out.add(await get(row.domain));
@@ -838,7 +1462,9 @@ class CompetenceStore {
     EvidenceState state,
     CompetenceExplain explained,
   ) async {
-    await _db.into(_db.userCompetences).insertOnConflictUpdate(
+    await _db
+        .into(_db.userCompetences)
+        .insertOnConflictUpdate(
           UserCompetencesCompanion.insert(
             domain: domain,
             declared: Value(declared),
@@ -901,7 +1527,10 @@ class CompetenceStore {
   }
 
   /// 用户显式改档（一键覆盖；`auto`/null = 回到证据档）。
-  Future<CompetenceExplain> setDeclaredLevel(String domain, String? level) async {
+  Future<CompetenceExplain> setDeclaredLevel(
+    String domain,
+    String? level,
+  ) async {
     final key = normalizeCompetenceDomain(domain);
     final row = await _row(key);
     final next = overrideDeclaredLevel(row?.declared, level);
@@ -935,7 +1564,9 @@ class CompetenceStore {
       action: result.requiresConfirm ? 'confirm' : 'answer',
       at: when,
     );
-    await _db.into(_db.guardrailLogs).insertOnConflictUpdate(
+    await _db
+        .into(_db.guardrailLogs)
+        .insertOnConflictUpdate(
           GuardrailLogsCompanion.insert(
             id: entry.id,
             sessionId: Value(entry.sessionId),
@@ -957,12 +1588,13 @@ class CompetenceStore {
 
   /// 最近护栏日志（设置页"为什么这次要确认"用）。
   Future<List<GuardrailLogEntry>> guardrailLog({int limit = 20}) async {
-    final rows = await (_db.select(_db.guardrailLogs)
-          ..orderBy(<OrderingTerm Function(GuardrailLogs)>[
-            (t) => OrderingTerm(expression: t.at, mode: OrderingMode.desc),
-          ])
-          ..limit(limit))
-        .get();
+    final rows =
+        await (_db.select(_db.guardrailLogs)
+              ..orderBy(<OrderingTerm Function(GuardrailLogs)>[
+                (t) => OrderingTerm(expression: t.at, mode: OrderingMode.desc),
+              ])
+              ..limit(limit))
+            .get();
     return <GuardrailLogEntry>[
       for (final row in rows)
         GuardrailLogEntry(

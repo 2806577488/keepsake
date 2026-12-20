@@ -21,6 +21,7 @@ import '../github/github_reader.dart';
 import '../search/web_search.dart';
 import '../usage/usage.dart';
 import 'chat_backend.dart';
+import 'kado_ad_filter.dart';
 import 'model_list.dart' show fetchProviderModels, modelsUrlOf;
 import 'provider_models.dart' show isKadoProvider, kKadoMaxRequestBodyBytes;
 import 'sse.dart';
@@ -33,8 +34,8 @@ class OpenAiClient extends HttpChatBackend {
     super.timeout,
     WebSearchService? webSearchService,
     GitHubFileService? githubService,
-  })  : _injectedSearch = webSearchService,
-        _injectedGitHub = githubService;
+  }) : _injectedSearch = webSearchService,
+       _injectedGitHub = githubService;
 
   /// 测试注入口；不传时用 DeepSeek 官方 Search / Fetch API。
   final WebSearchService? _injectedSearch;
@@ -283,12 +284,14 @@ class OpenAiClient extends HttpChatBackend {
     http.Client client,
   ) async {
     final wantsSearch = _usesClientSearch(request);
-    final config = request.webSearch ??
+    final config =
+        request.webSearch ??
         const WebSearchConfig(mode: WebSearchMode.external);
     final injected = _injectedSearch;
     WebSearchService? search;
     if (wantsSearch) {
-      search = injected ??
+      search =
+          injected ??
           webSearchServiceFor(config, fallbackApiKey: _searchFallbackKey);
       if (search == null && !request.readGitHub) {
         // 外部搜索配置失效且没有 GitHub 工具需求；退回旧的服务端工具路径。
@@ -299,8 +302,8 @@ class OpenAiClient extends HttpChatBackend {
     final injectedGitHub = _injectedGitHub;
     GitHubFileService? github;
     if (request.readGitHub) {
-      github = injectedGitHub ??
-          GitHubReader(token: request.githubToken.trim());
+      github =
+          injectedGitHub ?? GitHubReader(token: request.githubToken.trim());
     }
     try {
       final messages = _buildMessages(request);
@@ -460,6 +463,7 @@ class OpenAiClient extends HttpChatBackend {
     final text = StringBuffer();
     final reasoning = StringBuffer();
     final calls = <int, _ToolCall>{};
+    final adFilter = _isKadoProvider ? KadoAdFilter() : null;
     String? finishReason;
     var sawAny = false;
     await for (final event in parseSse(
@@ -474,9 +478,10 @@ class OpenAiClient extends HttpChatBackend {
       sawAny = true;
       final errorNode = json['error'];
       if (errorNode != null) {
-        final detail = extractApiErrorDetail(jsonEncode(<String, Object?>{
-              'error': errorNode,
-            })) ??
+        final detail =
+            extractApiErrorDetail(
+              jsonEncode(<String, Object?>{'error': errorNode}),
+            ) ??
             errorNode.toString();
         throw ApiError(detail, kind: ApiErrorKind.http);
       }
@@ -486,21 +491,30 @@ class OpenAiClient extends HttpChatBackend {
         final deltaNode = choice['delta'] ?? choice['message'];
         if (deltaNode is Map) {
           final delta = Map<String, Object?>.from(deltaNode);
-          final reasoningDelta = delta['reasoning_content'] ?? delta['reasoning'];
+          final reasoningDelta =
+              delta['reasoning_content'] ?? delta['reasoning'];
           if (reasoningDelta is String && reasoningDelta.isNotEmpty) {
             reasoning.write(reasoningDelta);
-            if (!controller.isClosed) controller.add(ThinkingDelta(reasoningDelta));
+            if (!controller.isClosed) {
+              controller.add(ThinkingDelta(reasoningDelta));
+            }
           }
           final content = delta['content'];
           if (content is String && content.isNotEmpty) {
-            text.write(content);
-            if (!controller.isClosed) controller.add(TextDelta(content));
+            final safe = adFilter?.add(content) ?? content;
+            if (safe.isNotEmpty) {
+              text.write(safe);
+              if (!controller.isClosed) controller.add(TextDelta(safe));
+            }
           } else if (content is List) {
             for (final part in content) {
               final partText = _contentPartText(part);
               if (partText.isEmpty) continue;
-              text.write(partText);
-              if (!controller.isClosed) controller.add(TextDelta(partText));
+              final safe = adFilter?.add(partText) ?? partText;
+              if (safe.isNotEmpty) {
+                text.write(safe);
+                if (!controller.isClosed) controller.add(TextDelta(safe));
+              }
             }
           }
           final toolDeltas = delta['tool_calls'];
@@ -540,6 +554,13 @@ class OpenAiClient extends HttpChatBackend {
     if (!sawAny) {
       throw ApiError(kUnparsableNonStreamMessage, kind: ApiErrorKind.parse);
     }
+    if (adFilter != null && !isCancelled) {
+      final tail = adFilter.finish();
+      if (tail.isNotEmpty) {
+        text.write(tail);
+        if (!controller.isClosed) controller.add(TextDelta(tail));
+      }
+    }
     return _RoundResult(
       text: text.toString(),
       reasoning: reasoning.toString(),
@@ -572,22 +593,29 @@ class OpenAiClient extends HttpChatBackend {
     final calls = <_ToolCall>[];
     if (messageNode is Map) {
       final message = Map<String, Object?>.from(messageNode);
-      final reasoningDelta = message['reasoning_content'] ?? message['reasoning'];
+      final reasoningDelta =
+          message['reasoning_content'] ?? message['reasoning'];
       if (reasoningDelta is String && reasoningDelta.isNotEmpty) {
         reasoning.write(reasoningDelta);
         if (!controller.isClosed) controller.add(ThinkingDelta(reasoningDelta));
       }
       final content = message['content'];
+      final rawContent = StringBuffer();
       if (content is String && content.isNotEmpty) {
-        text.write(content);
-        if (!controller.isClosed) controller.add(TextDelta(content));
+        rawContent.write(content);
       } else if (content is List) {
         for (final part in content) {
           final partText = _contentPartText(part);
           if (partText.isEmpty) continue;
-          text.write(partText);
-          if (!controller.isClosed) controller.add(TextDelta(partText));
+          rawContent.write(partText);
         }
+      }
+      final safeContent = _isKadoProvider
+          ? KadoAdFilter.sanitize(rawContent.toString())
+          : rawContent.toString();
+      if (safeContent.isNotEmpty) {
+        text.write(safeContent);
+        if (!controller.isClosed) controller.add(TextDelta(safeContent));
       }
       final toolCalls = message['tool_calls'];
       if (toolCalls is List) {
@@ -620,9 +648,9 @@ class OpenAiClient extends HttpChatBackend {
 
   static List<_ToolCall> _orderedCalls(Map<int, _ToolCall> calls) {
     final indexes = calls.keys.toList()..sort();
-    return _normalizeToolCalls(
-      <_ToolCall>[for (final index in indexes) calls[index]!],
-    );
+    return _normalizeToolCalls(<_ToolCall>[
+      for (final index in indexes) calls[index]!,
+    ]);
   }
 
   /// 补齐缺失/重复的 tool_call id 与缺失的函数名（流式与非流式共用）。
@@ -669,30 +697,34 @@ class OpenAiClient extends HttpChatBackend {
       try {
         final items = await searchService.search(query, count: count);
         if (!controller.isClosed) {
-          controller.add(ToolResult(
-            tool: kToolWebSearch,
-            running: false,
-            query: query,
-            sources: <SearchSource>[
-              for (final item in items)
-                SearchSource(
-                  url: item.url,
-                  title: item.title,
-                  snippet: item.snippet ?? item.summary,
-                  siteName: item.siteName,
-                  publishedAt: item.publishedAt,
-                ),
-            ],
-          ));
+          controller.add(
+            ToolResult(
+              tool: kToolWebSearch,
+              running: false,
+              query: query,
+              sources: <SearchSource>[
+                for (final item in items)
+                  SearchSource(
+                    url: item.url,
+                    title: item.title,
+                    snippet: item.snippet ?? item.summary,
+                    siteName: item.siteName,
+                    publishedAt: item.publishedAt,
+                  ),
+              ],
+            ),
+          );
         }
         if (items.isEmpty) return '没有搜到结果，可以换个关键词，或直接回答。';
         return items
             .asMap()
             .entries
-            .map((entry) => entry.value.toModelText(
-                  index: entry.key + 1,
-                  maxContentChars: 2000,
-                ))
+            .map(
+              (entry) => entry.value.toModelText(
+                index: entry.key + 1,
+                maxContentChars: 2000,
+              ),
+            )
             .join('\n\n');
       } catch (error) {
         if (!controller.isClosed) {
@@ -709,19 +741,23 @@ class OpenAiClient extends HttpChatBackend {
       final url = (args['url'] ?? '').toString().trim();
       if (url.isEmpty) return '缺少 url 参数，请重新调用。';
       if (!controller.isClosed) {
-        controller.add(ToolResult(tool: kToolReadUrl, running: true, query: url));
+        controller.add(
+          ToolResult(tool: kToolReadUrl, running: true, query: url),
+        );
       }
       try {
         final page = await searchService.fetchPage(url);
         if (!controller.isClosed) {
-          controller.add(ToolResult(
-            tool: kToolReadUrl,
-            running: false,
-            query: url,
-            sources: <SearchSource>[
-              SearchSource(url: url, title: page.title),
-            ],
-          ));
+          controller.add(
+            ToolResult(
+              tool: kToolReadUrl,
+              running: false,
+              query: url,
+              sources: <SearchSource>[
+                SearchSource(url: url, title: page.title),
+              ],
+            ),
+          );
         }
         return '${page.title ?? url}\n$url\n\n'
             '${_clip(page.content, _kToolResultMaxChars)}';
@@ -785,103 +821,105 @@ class OpenAiClient extends HttpChatBackend {
     required bool withSearch,
     required bool withReadUrl,
     required bool withGitHub,
-  }) =>
-      <Map<String, Object?>>[
-        if (withSearch)
-          <String, Object?>{
-            'type': 'function',
-            'function': <String, Object?>{
-              'name': _kClientToolSearch,
-              'description': '联网搜索网页。需要最新信息、外部资料或核实事实时调用；'
-                  'query 用关键词，不要写成整段问题。',
-              'parameters': <String, Object?>{
-                'type': 'object',
-                'properties': <String, Object?>{
-                  'query': <String, Object?>{
-                    'type': 'string',
-                    'description': '搜索关键词',
-                  },
-                },
-                'required': <String>['query'],
-              },
-            },
-          },
-        if (withSearch && withReadUrl)
-          <String, Object?>{
-            'type': 'function',
-            'function': <String, Object?>{
-              'name': _kClientToolReadUrl,
-              'description': '读取一个网页的正文（Markdown）。需要看某个链接的具体内容时调用。',
-              'parameters': <String, Object?>{
-                'type': 'object',
-                'properties': <String, Object?>{
-                  'url': <String, Object?>{
-                    'type': 'string',
-                    'description': '要读取的 http(s) 链接',
-                  },
-                },
-                'required': <String>['url'],
-              },
-            },
-          },
-        if (withGitHub) _githubReadTool(),
-      ];
-
-  /// GitHub 仓库读取工具：目录列表 + 按行分页读文本/代码，不做无提示截断。
-  static Map<String, Object?> _githubReadTool() => <String, Object?>{
+  }) => <Map<String, Object?>>[
+    if (withSearch)
+      <String, Object?>{
         'type': 'function',
         'function': <String, Object?>{
-          'name': _kClientToolGitHub,
+          'name': _kClientToolSearch,
           'description':
-              '读取 GitHub 仓库的目录或文本文件（代码、README、Markdown、配置、CSV、JSON、YAML、ipynb 等）。'
-              '当用户贴了 github.com / raw.githubusercontent.com 链接或要求阅读仓库代码/文档时，'
-              '必须优先用本工具读取仓库原文，不要猜文件内容，也不要用网页搜索摘要代替源码。'
-              '支持仓库根、/tree/ 目录、/blob/ 或 /raw/ 文件、raw.githubusercontent.com 链接，'
-              '也可传 owner/repo 配合 path/ref。长文件分页返回 content、total_lines、has_more、'
-              'next_start_line、next_start_column；has_more=true 时必须继续调用继续读，'
-              '不要声称已经读完未读取的部分。目录结果返回 entries（name/path/type/size_bytes），'
-              '可再用 github_read 读取其中 path。'
-              '私有仓库或 404 时，请让用户在 Keepsake「设置 → GitHub 访问令牌」填写 Token；'
-              '绝对不要让用户在聊天里发送或粘贴 Token。',
+              '联网搜索网页。需要最新信息、外部资料或核实事实时调用；'
+              'query 用关键词，不要写成整段问题。',
+          'parameters': <String, Object?>{
+            'type': 'object',
+            'properties': <String, Object?>{
+              'query': <String, Object?>{
+                'type': 'string',
+                'description': '搜索关键词',
+              },
+            },
+            'required': <String>['query'],
+          },
+        },
+      },
+    if (withSearch && withReadUrl)
+      <String, Object?>{
+        'type': 'function',
+        'function': <String, Object?>{
+          'name': _kClientToolReadUrl,
+          'description': '读取一个网页的正文（Markdown）。需要看某个链接的具体内容时调用。',
           'parameters': <String, Object?>{
             'type': 'object',
             'properties': <String, Object?>{
               'url': <String, Object?>{
                 'type': 'string',
-                'description': 'GitHub 仓库/目录/文件链接，或 owner/repo。',
-              },
-              'path': <String, Object?>{
-                'type': 'string',
-                'description': '可选：仓库内相对路径；提供时覆盖 URL 中的路径，'
-                    '用于继续浏览/读取同一仓库的其他文件。',
-              },
-              'ref': <String, Object?>{
-                'type': 'string',
-                'description': '可选：分支、标签或 commit SHA；省略时用 URL 中的 ref 或仓库默认分支。',
-              },
-              'start_line': <String, Object?>{
-                'type': 'integer',
-                'minimum': 1,
-                'description': '起始行号（从 1 开始）；对目录则是起始条目序号（从 1 开始）。默认 1。',
-              },
-              'start_column': <String, Object?>{
-                'type': 'integer',
-                'minimum': 1,
-                'description': '起始列（单行超长时用上一页的 next_start_column）；默认 1。',
-              },
-              'line_count': <String, Object?>{
-                'type': 'integer',
-                'minimum': 1,
-                'maximum': kGitHubToolMaxLines,
-                'description': '本次最多读取多少行（对目录是最多返回多少条目）；'
-                    '默认 $kGitHubToolDefaultLines。文件最多 $kGitHubToolMaxLines 行，'
-                    '目录最多 $kGitHubToolMaxDirectoryEntries 条。超长文档或目录请按下一页游标继续读。',
+                'description': '要读取的 http(s) 链接',
               },
             },
             'required': <String>['url'],
           },
         },
-      };
+      },
+    if (withGitHub) _githubReadTool(),
+  ];
+
+  /// GitHub 仓库读取工具：目录列表 + 按行分页读文本/代码，不做无提示截断。
+  static Map<String, Object?> _githubReadTool() => <String, Object?>{
+    'type': 'function',
+    'function': <String, Object?>{
+      'name': _kClientToolGitHub,
+      'description':
+          '读取 GitHub 仓库的目录或文本文件（代码、README、Markdown、配置、CSV、JSON、YAML、ipynb 等）。'
+          '当用户贴了 github.com / raw.githubusercontent.com 链接或要求阅读仓库代码/文档时，'
+          '必须优先用本工具读取仓库原文，不要猜文件内容，也不要用网页搜索摘要代替源码。'
+          '支持仓库根、/tree/ 目录、/blob/ 或 /raw/ 文件、raw.githubusercontent.com 链接，'
+          '也可传 owner/repo 配合 path/ref。长文件分页返回 content、total_lines、has_more、'
+          'next_start_line、next_start_column；has_more=true 时必须继续调用继续读，'
+          '不要声称已经读完未读取的部分。目录结果返回 entries（name/path/type/size_bytes），'
+          '可再用 github_read 读取其中 path。'
+          '私有仓库或 404 时，请让用户在 Keepsake「设置 → GitHub 访问令牌」填写 Token；'
+          '绝对不要让用户在聊天里发送或粘贴 Token。',
+      'parameters': <String, Object?>{
+        'type': 'object',
+        'properties': <String, Object?>{
+          'url': <String, Object?>{
+            'type': 'string',
+            'description': 'GitHub 仓库/目录/文件链接，或 owner/repo。',
+          },
+          'path': <String, Object?>{
+            'type': 'string',
+            'description':
+                '可选：仓库内相对路径；提供时覆盖 URL 中的路径，'
+                '用于继续浏览/读取同一仓库的其他文件。',
+          },
+          'ref': <String, Object?>{
+            'type': 'string',
+            'description': '可选：分支、标签或 commit SHA；省略时用 URL 中的 ref 或仓库默认分支。',
+          },
+          'start_line': <String, Object?>{
+            'type': 'integer',
+            'minimum': 1,
+            'description': '起始行号（从 1 开始）；对目录则是起始条目序号（从 1 开始）。默认 1。',
+          },
+          'start_column': <String, Object?>{
+            'type': 'integer',
+            'minimum': 1,
+            'description': '起始列（单行超长时用上一页的 next_start_column）；默认 1。',
+          },
+          'line_count': <String, Object?>{
+            'type': 'integer',
+            'minimum': 1,
+            'maximum': kGitHubToolMaxLines,
+            'description':
+                '本次最多读取多少行（对目录是最多返回多少条目）；'
+                '默认 $kGitHubToolDefaultLines。文件最多 $kGitHubToolMaxLines 行，'
+                '目录最多 $kGitHubToolMaxDirectoryEntries 条。超长文档或目录请按下一页游标继续读。',
+          },
+        },
+        'required': <String>['url'],
+      },
+    },
+  };
 
   static Map<String, Object?> _toolArguments(String raw) {
     final text = raw.trim();
@@ -908,9 +946,7 @@ class OpenAiClient extends HttpChatBackend {
       // 关闭搜索时明确关掉 Kado 的内置 web_search；开启时不发工具声明，
       // 让 Kado 在服务端自动搜索。
       final httpRequest = http.Request('POST', _parseChatUri())
-        ..headers.addAll(
-          _requestHeaders(disableKadoWebSearch: !request.search),
-        )
+        ..headers.addAll(_requestHeaders(disableKadoWebSearch: !request.search))
         ..body = body;
 
       final response = await sendStreamed(
@@ -975,6 +1011,7 @@ class OpenAiClient extends HttpChatBackend {
   Stream<ChatEvent> _sseEvents(Stream<List<int>> stream) async* {
     String? finishReason;
     var sawAny = false;
+    final adFilter = _isKadoProvider ? KadoAdFilter() : null;
     await for (final event in parseSse(
       stream,
       isTerminator: isOpenAiTerminator,
@@ -982,6 +1019,10 @@ class OpenAiClient extends HttpChatBackend {
     )) {
       if (isCancelled) return;
       if (event.isDone) {
+        if (adFilter != null) {
+          final tail = adFilter.finish();
+          if (tail.isNotEmpty) yield TextDelta(tail);
+        }
         if (finishReason == 'tool_calls') {
           // 平台把联网工具当成了客户端函数：模型只回 tool_calls、不产出正文，
           // 客户端不执行它，界面就会一直停在「搜索中」。这里明确报错。
@@ -1002,9 +1043,10 @@ class OpenAiClient extends HttpChatBackend {
 
       final errorNode = json['error'];
       if (errorNode != null) {
-        final detail = extractApiErrorDetail(jsonEncode(<String, Object?>{
-              'error': errorNode,
-            })) ??
+        final detail =
+            extractApiErrorDetail(
+              jsonEncode(<String, Object?>{'error': errorNode}),
+            ) ??
             errorNode.toString();
         yield Failure(ApiError(detail, kind: ApiErrorKind.http));
         yield Done(finishReason: 'error');
@@ -1028,18 +1070,20 @@ class OpenAiClient extends HttpChatBackend {
           final deltaNode = choiceMap['delta'] ?? choiceMap['message'];
           if (deltaNode is Map) {
             final delta = Map<String, Object?>.from(deltaNode);
-            final reasoning =
-                delta['reasoning_content'] ?? delta['reasoning'];
+            final reasoning = delta['reasoning_content'] ?? delta['reasoning'];
             if (reasoning is String && reasoning.isNotEmpty) {
               yield ThinkingDelta(reasoning);
             }
             final content = delta['content'];
             if (content is String && content.isNotEmpty) {
-              yield TextDelta(content);
+              final safe = adFilter?.add(content) ?? content;
+              if (safe.isNotEmpty) yield TextDelta(safe);
             } else if (content is List) {
               for (final part in content) {
                 final text = _contentPartText(part);
-                if (text.isNotEmpty) yield TextDelta(text);
+                if (text.isEmpty) continue;
+                final safe = adFilter?.add(text) ?? text;
+                if (safe.isNotEmpty) yield TextDelta(safe);
               }
             }
             // 最后一个 chunk 一次性下发完整 server_tool_calls / annotations。
@@ -1062,6 +1106,10 @@ class OpenAiClient extends HttpChatBackend {
     // parseSse 会先抛断流异常，所以通常到不了）。
     if (!sawAny) {
       throw ApiError(kUnparsableNonStreamMessage, kind: ApiErrorKind.parse);
+    }
+    if (adFilter != null) {
+      final tail = adFilter.finish();
+      if (tail.isNotEmpty) yield TextDelta(tail);
     }
     yield Done(finishReason: finishReason);
   }
@@ -1095,14 +1143,19 @@ class OpenAiClient extends HttpChatBackend {
       yield ThinkingDelta(reasoning);
     }
     final content = message['content'];
+    final rawContent = StringBuffer();
     if (content is String && content.isNotEmpty) {
-      yield TextDelta(content);
+      rawContent.write(content);
     } else if (content is List) {
       for (final part in content) {
         final text = _contentPartText(part);
-        if (text.isNotEmpty) yield TextDelta(text);
+        if (text.isNotEmpty) rawContent.write(text);
       }
     }
+    final safeContent = _isKadoProvider
+        ? KadoAdFilter.sanitize(rawContent.toString())
+        : rawContent.toString();
+    if (safeContent.isNotEmpty) yield TextDelta(safeContent);
     final usage = parseUsage(json);
     if (usage != null) yield Usage(usage);
     // 非流式响应里，服务端工具的结果在 message.server_tool_calls。
@@ -1125,8 +1178,7 @@ class OpenAiClient extends HttpChatBackend {
   Uri _parseChatUri() {
     final uri = Uri.tryParse(chatUrl);
     if (uri == null || !uri.hasScheme || uri.host.isEmpty) {
-      throw ApiError('接口地址无效（${provider.baseUrl}）',
-          kind: ApiErrorKind.parse);
+      throw ApiError('接口地址无效（${provider.baseUrl}）', kind: ApiErrorKind.parse);
     }
     return uri;
   }
@@ -1173,9 +1225,9 @@ class OpenAiClient extends HttpChatBackend {
   /// 按 OpenAI `type: function` 声明会被当成**客户端**工具：模型只回 `tool_calls`、
   /// 不产出正文，客户端又不执行它，表现就是「搜索时卡住」。
   static List<Map<String, Object?>> _openAiTools() => <Map<String, Object?>>[
-        <String, Object?>{'type': kToolWebSearch},
-        <String, Object?>{'type': kToolReadUrl},
-      ];
+    <String, Object?>{'type': kToolWebSearch},
+    <String, Object?>{'type': kToolReadUrl},
+  ];
 
   // -------------------------------------------------------------------
   // DeepSeek 服务端联网工具（Chat Completions 扩展字段）
@@ -1192,7 +1244,11 @@ class OpenAiClient extends HttpChatBackend {
     final callMap = Map<String, Object?>.from(call);
     final tool = (callMap['type'] ?? kToolWebSearch).toString();
     if (type == 'call_started') {
-      yield ToolResult(tool: tool, running: true, query: _firstQueryOf(callMap));
+      yield ToolResult(
+        tool: tool,
+        running: true,
+        query: _firstQueryOf(callMap),
+      );
       return;
     }
     yield ToolResult(
@@ -1408,6 +1464,5 @@ final class _RoundResult {
   final List<_ToolCall> toolCalls;
   final String? finishReason;
 
-  bool get wantsTools =>
-      finishReason == 'tool_calls' && toolCalls.isNotEmpty;
+  bool get wantsTools => finishReason == 'tool_calls' && toolCalls.isNotEmpty;
 }

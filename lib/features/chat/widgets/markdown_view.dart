@@ -669,12 +669,11 @@ MarkdownStyleSheet _keepsakeStyleSheet(BuildContext context) {
   // 为什么：字号 / 行高 / 圆角只能来自皮肤 token，页面写死会让三套皮肤长得一样。
   final s = KeepsakeSkinColors.of(context);
   final base = keepsakeMarkdownStyleSheet(theme);
-  final TextStyle body =
-      (base.p ?? const TextStyle()).copyWith(
-        fontSize: s.fsBody,
-        height: s.lineHeight,
-        color: s.c.onS,
-      );
+  final TextStyle body = (base.p ?? const TextStyle()).copyWith(
+    fontSize: s.fsBody,
+    height: s.lineHeight,
+    color: s.c.onS,
+  );
   return base.copyWith(
     // 每个块的横向 14 = 气泡内边距 12/14（README §4.3）；纵向只带顶部
     // （底部留白由气泡自己补一次，否则相邻两块的 12 会叠成 24）。
@@ -717,9 +716,7 @@ MarkdownStyleSheet _keepsakeStyleSheet(BuildContext context) {
     blockquote: body.copyWith(color: s.c.onV),
     blockquotePadding: const EdgeInsets.fromLTRB(12, 4, 10, 4),
     blockquoteDecoration: BoxDecoration(
-      border: Border(
-        left: BorderSide(color: s.selectionBar, width: 2),
-      ),
+      border: Border(left: BorderSide(color: s.selectionBar, width: 2)),
     ),
     // 分隔线：1px ov。
     horizontalRuleDecoration: BoxDecoration(
@@ -756,7 +753,8 @@ Widget _constrainImageWidth(BuildContext context, Widget child) {
 /// 设备像素比」解码，视觉上看不出差别，内存和解码时间都降一个量级。
 int _imageCacheWidth(BuildContext context, double? width) {
   final double dpr = MediaQuery.devicePixelRatioOf(context);
-  final double logical = width ??
+  final double logical =
+      width ??
       (MediaQuery.sizeOf(context).width - kMarkdownHorizontalPadding * 2);
   return (logical * dpr).round().clamp(64, 2048);
 }
@@ -989,6 +987,15 @@ class _CodeBuilder extends MarkdownElementBuilder {
   @override
   bool isBlockElement() => true;
 
+  // flutter_markdown 0.7 的自定义块元素：如果 visitText 不返回子 widget，
+  // 代码文本不会进入 inline 栈；结束 pre 时会触发 `_inlines.isEmpty` 断言
+  // （debug/测试直接报错，release 下代码块渲染异常）。这里返回占位 Text，
+  // 让 inline 栈正常清空；最终真正展示的仍是 visitElementAfterWithContext
+  // 返回的 _CodeBlock / MermaidBlock。
+  @override
+  Widget? visitText(md.Text text, TextStyle? preferredStyle) =>
+      Text(text.text, style: preferredStyle);
+
   @override
   Widget? visitElementAfterWithContext(
     BuildContext context,
@@ -1158,21 +1165,14 @@ class _CodeBlockState extends State<_CodeBlock> {
             Container(height: 1, color: skin.codeDivider),
             // 代码区：底色由外层卡片铺，这里只留内边距 10/14，横向滚动、不换行。
             Container(
-              padding: const EdgeInsets.symmetric(
-                horizontal: 14,
-                vertical: 10,
-              ),
+              padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 10),
               child: Scrollbar(
                 controller: _hScroll,
                 child: SingleChildScrollView(
                   controller: _hScroll,
                   scrollDirection: Axis.horizontal,
                   child: widget.language == null
-                      ? Text(
-                          widget.code,
-                          style: codeStyle,
-                          softWrap: false,
-                        )
+                      ? Text(widget.code, style: codeStyle, softWrap: false)
                       : RepaintBoundary(
                           child: HighlightView(
                             widget.code,

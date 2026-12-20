@@ -75,3 +75,23 @@ E 公式/边际递减/纠正>确认/术语 heuristic/回退/坚持上限/沉默�
 剂量上下限（含 mg 折算）、配伍红线、U 层过敏、正常请求 follower 不确认而 novice 确认、
 不可逆动作任何档位都确认、不提供拒绝档；日志落库可回放、计数持久化、
 按角色清空不动能力、全量清空连日志清、schema 10 两表结构（`user_competence` 无 character_id）。
+
+## 7. 0.4.73 更新：按用户消息自动判断能力域
+
+原版聊天入口把 `competenceDomain` 写死为 `general`，因此多声明的域永远不会生效。
+0.4.73 起：
+
+- **候选域** = 已建档/已声明的能力域（UI「能力域」新增的域或已有证据的域）；`general` 不参与匹配，只做兜底。
+- **匹配**：域名本身 + 内置关键词表（中医/法律/编程/健身/营养/心理/理财/旅行/学业/摄影/音乐/设计等）。
+  自定义域按域名字面匹配（支持单字符如 `R`、英文按词边界并容忍复数与 `c++17` 版本后缀）；消息里出现完整域名有额外权重。
+- **排序**：命中词长度求和 → 完整域名字面加权；同分先比最长命中词，再按域名字典序（基础域优先于派生域）。
+  大小写不同的同域名统一小写并保持顺序无关；`General`/`GENERAL` 也回落到 `general`。
+- **逐轮切换**：`BrainService.buildInjection` 根据 `currentInput` 自动选域，注入该域档位/tier，护栏日志记录所选域。
+  没有匹配或检测失败回落 `general`；显式传入 `competenceDomain` 仍优先。
+- **证据路由**：`observeTurn` 的规则产出、召回 used 确认，以及下一轮 `observeFactFeedback` 的确认/否定，
+  都记到对应检测域（不再一律落到 `general`）。`observeTurn` 优先沿用同轮 `buildInjection` 的域（含显式覆盖）；
+  反馈沿用上一轮域，按会话隔离，跨会话不串。
+- **硬安全不变**：自动命中的专家域仍执行剂量/配伍/过敏硬检查；U 层只有 `safety == 1` 字段参与硬安全（pinned 不再误当硬安全）。
+- **UI**：能力弹层说明「每轮按用户消息自动匹配已声明的域，匹配不到用 general」；新增域输入框不再预填 `general`。
+
+测试：`test/brain_domain_routing_test.dart` 11 个 + `test/brain_domain_routing_extra_test.dart` 40 个独立对抗测试。

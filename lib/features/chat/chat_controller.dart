@@ -37,7 +37,6 @@ import '../../core/brain/brain_types.dart';
 import '../../core/diagnostics_log.dart';
 import '../../core/github/github_reader.dart';
 import '../../core/brain/brain_character.dart';
-import '../../core/brain/brain_competence.dart';
 import '../../core/brain/brain_entities.dart';
 import '../../core/brain/brain_entity_extract.dart';
 import '../../core/brain/entity_extract_gate.dart';
@@ -1553,7 +1552,7 @@ class ChatController extends Notifier<ChatUiState> {
                 // v2.3.5：注入里常驻一行「当前角色：<角色名>」。
                 characterName: character.name,
                 // v2.3.6（P0.6）：能力档位 + 硬安全（规则/红线来自「专业规范」，每行一条）。
-                competenceDomain: kDefaultCompetenceDomain,
+                // 能力域由 BrainService 按当前用户消息自动判断（不写死 general）。
                 competenceRules: _competenceRulesOf(settings.specialtyRules),
                 irreversible: false,
                 turn: context.messages.length,
@@ -1757,7 +1756,7 @@ class ChatController extends Notifier<ChatUiState> {
 
   /// v2.3.6（P0.6）：把「专业规范」按行拆成护栏用的规则/红线文本。
   ///
-  /// App 暂无域角色配置：所有规则都在同一个默认域（`general`）下；
+  /// 规则/红线对所有自动判断出的能力域都生效（硬安全不随域/档位变）；
   /// 空行/超短行忽略，最多 60 条（防止整段长文拖慢正则评估）。
   List<String> _competenceRulesOf(String specialtyRules) {
     final rules = <String>[

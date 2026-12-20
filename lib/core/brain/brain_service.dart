@@ -71,6 +71,10 @@ class BrainService {
   /// 按会话分开记，换会话不会串；每收到一条用户消息就整体消费/清空（同一条不会被连点）。
   final Map<String, List<String>> _pendingFactIds = <String, List<String>>{};
 
+  /// 每个会话最近一轮按用户消息自动判断出的能力域（供下一轮确认/否定归因）。
+  final Map<String, String> _pendingCompetenceDomains = <String, String>{};
+  final Map<String, String> _pendingCompetenceTexts = <String, String>{};
+
   /// 每个角色已观察的轮数（决定何时生成 episode）。
   final Map<String, int> _turnCounters = <String, int>{};
 
@@ -78,6 +82,30 @@ class BrainService {
   List<String> pendingFactIds(String sessionId) => List<String>.unmodifiable(
     _pendingFactIds[(sessionId).trim()] ?? const <String>[],
   );
+
+  /// 当前用户消息自动判断能力域：显式传入的域优先；否则只在已有档案的域里匹配，
+  /// 都不命中回落到 `general`。判断/读库失败也回落到 `general`，不影响对话。
+  Future<String> _resolveCompetenceDomain(
+    String text, {
+    String? explicitDomain,
+  }) async {
+    final explicit = (explicitDomain ?? '').trim();
+    if (explicit.isNotEmpty) return normalizeCompetenceDomain(explicit);
+    try {
+      final domains = (await _competence.list())
+          .map((item) => item.domain)
+          .toList(growable: false);
+      return inferCompetenceDomain(text, domains).domain;
+    } catch (_) {
+      return kDefaultCompetenceDomain;
+    }
+  }
+
+  String _pendingCompetenceDomainOf(String sessionId) {
+    final key = sessionId.trim();
+    if (key.isEmpty) return kDefaultCompetenceDomain;
+    return _pendingCompetenceDomains[key] ?? kDefaultCompetenceDomain;
+  }
 
   /// v2.3.4（P0a）：下一轮用户文本的「确认 / 否定」。
   ///
@@ -111,6 +139,7 @@ class BrainService {
       try {
         await _competence.noteSignal(
           delta < 0 ? 'reject' : 'confirm',
+          domain: _pendingCompetenceDomainOf(sessionId),
           count: math.min(3, applied),
         );
       } catch (_) {
@@ -138,8 +167,9 @@ class BrainService {
     List<String> entityIds = const <String>[],
     String characterName = '',
     // v2.3.6（P0.6）：能力档位 + 护栏评估（域 / 规则 / 红线 / 是否不可逆动作）。
-    // 规则/红线来自「专业规范」设置（每行一条）；App 暂无域角色配置，默认域 general。
-    String competenceDomain = kDefaultCompetenceDomain,
+    // 规则/红线来自「专业规范」设置（每行一条）；不传域时按当前用户消息自动判断，
+    // 只有已有档案的域参与匹配，都不命中才回落 general。
+    String? competenceDomain,
     List<String> competenceRules = const <String>[],
     List<String>? competenceRedlines,
     bool irreversible = false,
@@ -165,11 +195,19 @@ class BrainService {
     var competenceLine = '';
     var hardSafetyLine = '';
     try {
-      final domain = normalizeCompetenceDomain(competenceDomain);
+      final domain = await _resolveCompetenceDomain(
+        currentInput,
+        explicitDomain: competenceDomain,
+      );
+      final pendingKey = (sessionId ?? '').trim();
+      if (pendingKey.isNotEmpty) {
+        _pendingCompetenceDomains[pendingKey] = domain;
+        _pendingCompetenceTexts[pendingKey] = currentInput;
+      }
       competence = await _competence.get(domain);
       final safetyTexts = <String>[
         for (final row in profileRows)
-          if (row.safety == 1 || row.pinned == 1) '${row.label}：${row.value}',
+          if (row.safety == 1) '${row.label}：${row.value}',
       ];
       final redlines =
           competenceRedlines ??
@@ -520,6 +558,18 @@ class BrainService {
     required String assistantText,
   }) async {
     if (!config.anyEnabled || characterId.trim().isEmpty) return;
+    final competenceSession = sessionId.trim();
+    // 同一轮 buildInjection 可能被显式指定了域；优先沿用那一轮的域，
+    // 不能在这里用自动检测覆盖，否则下一轮确认/否定证据会记错域。
+    final pendingDomain = _pendingCompetenceDomains[competenceSession];
+    final pendingText = _pendingCompetenceTexts[competenceSession];
+    final competenceDomain = pendingDomain != null && pendingText == userText
+        ? pendingDomain
+        : await _resolveCompetenceDomain(userText);
+    if (competenceSession.isNotEmpty) {
+      _pendingCompetenceDomains[competenceSession] = competenceDomain;
+      _pendingCompetenceTexts[competenceSession] = userText;
+    }
 
     // 情绪：先衰减再按信号 EMA 更新，落库 + 轨迹（仅内部状态，v0.4.5x 起不再注入）。
     MoodState? mood;
@@ -577,6 +627,7 @@ class BrainService {
             try {
               await _competence.noteSignal(
                 'produce',
+                domain: competenceDomain,
                 count: math.min(5, produced),
               );
             } catch (_) {}
@@ -671,6 +722,7 @@ class BrainService {
         try {
           await _competence.noteSignal(
             'confirm',
+            domain: competenceDomain,
             count: math.min(3, usedCount),
           );
         } catch (_) {}
@@ -706,21 +758,25 @@ class BrainService {
   /// **硬安全检查始终执行**（与档位无关）；不可逆动作永远 `requiresConfirm`。
   Future<GuardrailResult> evaluateGuardrailForText({
     required String text,
-    String competenceDomain = kDefaultCompetenceDomain,
+    String? competenceDomain,
     List<String> rules = const <String>[],
     List<String>? redlines,
     bool irreversible = false,
     String? sessionId,
     int? turn,
   }) async {
-    final competence = await _competence.get(competenceDomain);
+    final domain = await _resolveCompetenceDomain(
+      text,
+      explicitDomain: competenceDomain,
+    );
+    final competence = await _competence.get(domain);
     final safetyRows = await _store.userProfileForPrompt();
     final safety = <String>[
       for (final row in safetyRows)
-        if (row.safety == 1 || row.pinned == 1) '${row.label}：${row.value}',
+        if (row.safety == 1) '${row.label}：${row.value}',
     ];
     final result = evaluateGuardrail(
-      domain: competenceDomain,
+      domain: domain,
       text: text,
       competence: competence,
       rules: rules,

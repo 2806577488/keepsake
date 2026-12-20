@@ -79,3 +79,6 @@ GitHub 功能新增 **182** 个测试（全量总数见下方最新执行记录�
 2026-12-20 最终全量执行：`flutter test --no-pub` **580 个全部通过**
 （基线 398 + GitHub 182）。`flutter analyze --no-pub` 仅剩仓库原有的
 12 条 warning/info，新增源码与测试无告警。
+
+0.4.73 加入能力域自动路由、Kado 广告过滤、Markdown 结构化输出渲染回归后，
+全量 `flutter test --no-pub` 为 **650 个全部通过**；analyze 仍仅原有 12 条。
