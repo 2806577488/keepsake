@@ -351,6 +351,24 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
     _toast(result.isExternal ? '已切换到外部 API 联网' : '已切换到服务端免费联网');
   }
 
+  /// 设置/清除可选的 GitHub PAT（只用于 GitHub 读取工具）。
+  Future<void> _githubToken() async {
+    final current = ref.read(settingsProvider).githubToken;
+    final result = await showDialog<String>(
+      context: context,
+      builder: (_) => _GithubTokenDialog(initial: current),
+    );
+    if (result == null || !mounted) return;
+    final next = result.trim();
+    final hadToken = current.trim().isNotEmpty;
+    await ref.read(settingsProvider.notifier).setGithubToken(next);
+    _toast(
+      next.isNotEmpty
+          ? 'GitHub 访问令牌已保存'
+          : (hadToken ? '已清除 GitHub 访问令牌' : 'GitHub 访问令牌未设置'),
+    );
+  }
+
   // -------------------------------------------------------------------------
   // 清空记忆数据（危险操作）
   // -------------------------------------------------------------------------
@@ -1188,6 +1206,16 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
                     : '服务端（免费）· 搜索本身不计费',
               ),
               onTap: _webSearchMode,
+            ),
+            ListTile(
+              leading: const Icon(Icons.key_outlined),
+              title: const Text('GitHub 访问令牌'),
+              subtitle: Text(
+                settings.githubToken.trim().isEmpty
+                    ? '未配置 · 公开仓库可直接读；私有库需填写 Token'
+                    : '已配置 · 只存本机，只发给 api.github.com',
+              ),
+              onTap: _githubToken,
             ),
             SwitchListTile(
               secondary: const Icon(Icons.auto_awesome_outlined),
@@ -2438,6 +2466,133 @@ class _WebSearchDialogState extends State<_WebSearchDialog> {
             minimumSize: const Size(64, KeepsakeTheme.sheetButtonHeight),
           ),
           onPressed: _save,
+          child: const Text('保存'),
+        ),
+      ],
+    );
+  }
+}
+
+/// 可选的 GitHub 访问令牌弹层：输入框默认遮挡，可点眼睛显示。
+///
+/// Token 只存本机设置，只发给 `api.github.com`；不会进入聊天消息或模型上下文。
+class _GithubTokenDialog extends StatefulWidget {
+  const _GithubTokenDialog({required this.initial});
+
+  final String initial;
+
+  @override
+  State<_GithubTokenDialog> createState() => _GithubTokenDialogState();
+}
+
+class _GithubTokenDialogState extends State<_GithubTokenDialog> {
+  late final TextEditingController _controller;
+  bool _obscure = true;
+
+  @override
+  void initState() {
+    super.initState();
+    _controller = TextEditingController(text: widget.initial);
+  }
+
+  @override
+  void dispose() {
+    _controller.dispose();
+    super.dispose();
+  }
+
+  Future<void> _openGitHubTokens() async {
+    final ok = await launchUrl(
+      Uri.parse('https://github.com/settings/tokens'),
+      mode: LaunchMode.externalApplication,
+    );
+    if (!ok && mounted) {
+      showTopToast(context, '打不开浏览器，请手动访问 github.com/settings/tokens');
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final theme = Theme.of(context);
+    final s = KeepsakeSkinColors.of(context);
+    final available = MediaQuery.sizeOf(context).width - 56;
+    final width = available < 240
+        ? 240.0
+        : (available > 480 ? 480.0 : available);
+    final hasSaved = widget.initial.trim().isNotEmpty;
+    return AlertDialog(
+      shape: RoundedRectangleBorder(borderRadius: s.rSheet),
+      title: const Text('GitHub 访问令牌'),
+      content: SizedBox(
+        width: width,
+        child: SingleChildScrollView(
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: <Widget>[
+              TextField(
+                controller: _controller,
+                obscureText: _obscure,
+                maxLines: 1,
+                textInputAction: TextInputAction.done,
+                enableSuggestions: false,
+                autocorrect: false,
+                decoration: InputDecoration(
+                  labelText: 'GitHub PAT',
+                  hintText: 'ghp_… 或 github_pat_…',
+                  helperText: hasSaved ? '留空保存 = 清除已保存的令牌' : '可选；公开仓库可以不填',
+                  border: const OutlineInputBorder(),
+                  suffixIcon: IconButton(
+                    tooltip: _obscure ? '显示' : '隐藏',
+                    icon: Icon(
+                      _obscure ? Icons.visibility_off : Icons.visibility,
+                    ),
+                    onPressed: () => setState(() => _obscure = !_obscure),
+                  ),
+                ),
+                onSubmitted: (value) => Navigator.of(context).pop(value.trim()),
+              ),
+              const SizedBox(height: 12),
+              Text(
+                '公开仓库不需要 Token。私有仓库：经典 PAT 勾选 repo；'
+                'fine-grained PAT 给目标仓库 Contents: Read-only。'
+                '令牌只保存在本机，只发送给 api.github.com，'
+                '不会发给聊天模型——不要在聊天里粘贴 Token。',
+                style: theme.textTheme.bodySmall?.copyWith(
+                  fontSize: s.fsSub,
+                  color: s.c.onV,
+                ),
+              ),
+              const SizedBox(height: 6),
+              Align(
+                alignment: Alignment.centerLeft,
+                child: TextButton.icon(
+                  style: TextButton.styleFrom(
+                    padding: EdgeInsets.zero,
+                    minimumSize: const Size(64, 32),
+                  ),
+                  icon: const Icon(Icons.open_in_new, size: 18),
+                  label: const Text('去 GitHub 创建 Token'),
+                  onPressed: _openGitHubTokens,
+                ),
+              ),
+            ],
+          ),
+        ),
+      ),
+      actions: [
+        TextButton(
+          style: TextButton.styleFrom(
+            minimumSize: const Size(64, KeepsakeTheme.sheetButtonHeight),
+          ),
+          onPressed: () => Navigator.of(context).pop(),
+          child: const Text('取消'),
+        ),
+        FilledButton(
+          style: FilledButton.styleFrom(
+            minimumSize: const Size(64, KeepsakeTheme.sheetButtonHeight),
+          ),
+          onPressed: () => Navigator.of(context).pop(_controller.text.trim()),
           child: const Text('保存'),
         ),
       ],

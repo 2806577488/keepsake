@@ -318,6 +318,8 @@ class ChatRequest {
     this.thinkingLevel,
     this.search = false,
     this.webSearch,
+    this.readGitHub = false,
+    this.githubToken = '',
     this.stop,
     this.metadata,
     this.timeout,
@@ -348,6 +350,12 @@ class ChatRequest {
   /// 联网方式与外部服务配置（`null` = 服务端免费联网工具）。
   final WebSearchConfig? webSearch;
 
+  /// 是否给模型开放 GitHub 仓库读取工具（检测到 GitHub 链接时由 controller 打开）。
+  final bool readGitHub;
+
+  /// 可选 GitHub PAT；只用于 GitHub API，不会写进聊天消息。
+  final String githubToken;
+
   final List<String>? stop;
   final Map<String, Object?>? metadata;
 
@@ -375,6 +383,8 @@ class ChatRequest {
     Object? thinkingLevel,
     bool? search,
     WebSearchConfig? webSearch,
+    bool? readGitHub,
+    String? githubToken,
     List<String>? stop,
     Map<String, Object?>? metadata,
     Duration? timeout,
@@ -390,6 +400,8 @@ class ChatRequest {
         thinkingLevel: thinkingLevel ?? this.thinkingLevel,
         search: search ?? this.search,
         webSearch: webSearch ?? this.webSearch,
+        readGitHub: readGitHub ?? this.readGitHub,
+        githubToken: githubToken ?? this.githubToken,
         stop: stop ?? this.stop,
         metadata: metadata ?? this.metadata,
         timeout: timeout ?? this.timeout,

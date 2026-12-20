@@ -71,6 +71,11 @@ class DiagnosticsLog {
   static String redact(String input) {
     var text = input;
     text = text.replaceAll(RegExp(r'sk-[A-Za-z0-9_\-]{8,}'), 'sk-***');
+    // GitHub classic（ghp_/gho_/...）与 fine-grained（github_pat_）Token。
+    text = text.replaceAll(
+      RegExp(r'\b(?:gh[pousr]_[A-Za-z0-9]{20,}|github_pat_[A-Za-z0-9_]{20,})\b'),
+      '***',
+    );
     text = text.replaceAll(
       RegExp(r'Bearer\s+[A-Za-z0-9._\-]+', caseSensitive: false),
       'Bearer ***',

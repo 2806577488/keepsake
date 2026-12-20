@@ -35,6 +35,7 @@ import '../../core/brain/brain_service.dart';
 import '../../core/brain/brain_store.dart';
 import '../../core/brain/brain_types.dart';
 import '../../core/diagnostics_log.dart';
+import '../../core/github/github_reader.dart';
 import '../../core/brain/brain_character.dart';
 import '../../core/brain/brain_competence.dart';
 import '../../core/brain/brain_entities.dart';
@@ -1636,6 +1637,10 @@ class ChatController extends Notifier<ChatUiState> {
     // v0.4.39 修复：空 assistant 被跳过会留下连续 user，账号型传输直接 400
     // 「an assistant message must follow a user message」。
     messages = normalizeHistoryAlternation(messages);
+    final readGitHub = provider.kind == ProviderKind.openai &&
+        messages.any(
+          (turn) => turn.isUser && containsGitHubLink(turn.content),
+        );
 
     return ChatRequest(
       provider: provider,
@@ -1646,6 +1651,8 @@ class ChatController extends Notifier<ChatUiState> {
       thinkingLevel: _effectiveThinkingLevel.label,
       search: _searchEnabled && provider.supportsSearch,
       webSearch: _webSearchConfigFor(provider, turnAttachments),
+      readGitHub: readGitHub,
+      githubToken: readGitHub ? settings.githubToken.trim() : '',
       attachments: turnAttachments,
     );
   }

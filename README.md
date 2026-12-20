@@ -2,7 +2,7 @@
 
 一个把 DeepSeek 网页对话「留」在本地的 Android 应用：导入导出、分支重生成、搜索、Markdown 与代码块、语音、角色卡。
 
-> 个人项目，MIT 许可。当前版本 **0.4.71**。
+> 个人项目，MIT 许可。当前版本 **0.4.72**。
 
 ## 功能
 
@@ -15,6 +15,7 @@
 - **文游（可选插件）**：角色扮演 / 剧情模式，默认关闭、数据独立（`wenyou/story.json`，只读大脑、不回写）；对话页输入栏「+」里可把**单个会话**切到「叙事态」，切回即恢复普通聊天。
 - **应用内更新**：检查更新 → 系统安装器安装，装完由 `MY_PACKAGE_REPLACED` 广播自动回到 App。
 - **多平台**：OpenAI 兼容协议与 Anthropic `/v1/messages` 协议，支持 DeepSeek 及其他兼容平台；内置 **Kado** 预设（流式、思考、内置联网、内联图片）。
+- **GitHub 仓库读取**：聊天里贴 GitHub 链接，模型可用工具列目录、按行分页读代码/文档，不靠网页摘要；长文件/大目录都能续读。
 
 ## Kado
 
@@ -28,6 +29,16 @@
 - **不支持**：余额查询、ASR/TTS、远程图片 URL；App 内未使用 Responses / Decisions / Conversions 接口（前两组由文档实测脚本直接验证，转化上报未做成功路径测试）。Kado 返回的结构化 `kado_offer` 不单独渲染，正文里的赞助披露原样显示。
 - **安全说明**：Kado 文档不建议把 `kado_live_...` Workspace Key 放进公开分发的客户端。本文的本地直连方式仅适合自用/测试；若要公开发布，请改用 Kado OAuth PKCE 或自建后端代理（本仓库暂未内置 OAuth）。
 - **文档功能实测**：`tool/kado_live_check.dart` 会真实调用平台（需要环境变量 `KADO_API_KEY`，密钥不入库）；最近一次结果与覆盖边界见 `docs/kado-support.md`。
+
+## GitHub 仓库读取
+
+在任意 OpenAI 兼容平台（Kado / DeepSeek / 其他自定义 OpenAI）的聊天里直接贴 GitHub 仓库、目录或文件链接，应用会自动给模型启用 `github_read` 工具：
+
+- 支持 `github.com/owner/repo`、`/tree/…`、`/blob/…`、`/raw/…`、`raw.githubusercontent.com/…`，以及 `owner/repo` 加 `path`/`ref`。
+- 目录按页列条目，文本/代码/README/Markdown/配置/CSV/JSON/YAML 按行分页读；`.ipynb` 会渲染 cell 代码和 Markdown（省略输出）。每页带 `has_more`、`next_start_line`、`next_start_column`，模型可继续读，不静默截断。
+- 二进制（图片/PDF/压缩包等）只返回类型/大小说明；Git LFS 指针会明确标注。
+- 私有仓库：设置 → **GitHub 访问令牌** 填入可选 PAT（经典令牌 `repo`，fine-grained 给目标仓库 `Contents: Read-only`）。Token 只存本机、只发给 `api.github.com`，不会进入聊天消息/模型上下文；不要在聊天里粘贴 Token。
+- 实测脚本：`tool/github_live_check.dart`（`GITHUB_TOKEN` 可选，`KADO_API_KEY` 可选）；测试细节见 `docs/github-reader.md`。
 
 ## 构建
 

@@ -109,6 +109,7 @@ class Settings {
     this.thinkingEnabled = false,
     this.searchEnabled = false,
     this.webSearch = const WebSearchConfig(),
+    this.githubToken = '',
     this.themeMode = ThemeMode.system,
     this.skinId = kDefaultSkinId,
     this.ttsSpeed = 1.0,
@@ -168,6 +169,10 @@ class Settings {
 
   /// 联网方式（服务端免费工具 / 外部 Search API）与外部服务配置。
   final WebSearchConfig webSearch;
+
+  /// 可选 GitHub PAT：给 GitHub 读取工具访问私有仓库/提高 API 额度。
+  /// 只存在本机 SharedPreferences，只发给 api.github.com，不发给聊天模型。
+  final String githubToken;
 
   /// 深浅色。
   final ThemeMode themeMode;
@@ -264,6 +269,7 @@ class Settings {
     bool? thinkingEnabled,
     bool? searchEnabled,
     WebSearchConfig? webSearch,
+    String? githubToken,
     ThemeMode? themeMode,
     String? skinId,
     double? ttsSpeed,
@@ -294,6 +300,7 @@ class Settings {
       thinkingEnabled: thinkingEnabled ?? this.thinkingEnabled,
       searchEnabled: searchEnabled ?? this.searchEnabled,
       webSearch: webSearch ?? this.webSearch,
+      githubToken: githubToken ?? this.githubToken,
       themeMode: themeMode ?? this.themeMode,
       skinId: skinId ?? this.skinId,
       ttsSpeed: ttsSpeed ?? this.ttsSpeed,
@@ -326,6 +333,7 @@ class Settings {
     'thinking_enabled': thinkingEnabled,
     'search_enabled': searchEnabled,
     'web_search': webSearch.toJson(),
+    'github_token': githubToken,
     'theme': themeMode.name,
     'skin_id': skinId,
     'tts_speed': ttsSpeed,
@@ -375,6 +383,7 @@ class Settings {
       webSearch: WebSearchConfig.fromJson(
         json['web_search'] ?? json['webSearch'],
       ),
+      githubToken: (_str(json, 'github_token', 'githubToken') ?? '').trim(),
       themeMode: _themeMode(_str(json, 'theme', 'theme_mode', 'themeMode')),
       // 皮肤 id 走注册表校验：未知 / 空值回退第一套，不抛异常。
       skinId: skinById(_str(json, 'skin_id', 'skinId')).id,
@@ -425,6 +434,7 @@ class Settings {
       other.thinkingEnabled == thinkingEnabled &&
       other.searchEnabled == searchEnabled &&
       other.webSearch == webSearch &&
+      other.githubToken == githubToken &&
       other.themeMode == themeMode &&
       other.skinId == skinId &&
       other.ttsSpeed == ttsSpeed &&
@@ -454,6 +464,7 @@ class Settings {
     thinkingEnabled,
     searchEnabled,
     webSearch,
+    githubToken,
     themeMode,
     skinId,
     ttsSpeed,
@@ -551,6 +562,7 @@ class SettingsStore extends ChangeNotifier {
     bool? thinkingEnabled,
     bool? searchEnabled,
     WebSearchConfig? webSearch,
+    String? githubToken,
     ThemeMode? themeMode,
     String? skinId,
     double? ttsSpeed,
@@ -579,6 +591,7 @@ class SettingsStore extends ChangeNotifier {
       thinkingEnabled: thinkingEnabled,
       searchEnabled: searchEnabled,
       webSearch: webSearch,
+      githubToken: githubToken,
       themeMode: themeMode,
       skinId: skinId,
       ttsSpeed: ttsSpeed,
@@ -679,6 +692,10 @@ class SettingsController extends Notifier<Settings> {
   /// 联网方式 / 外部服务配置。
   Future<void> setWebSearch(WebSearchConfig config) =>
       store.patch(webSearch: config);
+
+  /// GitHub 访问令牌（可选；空串 = 清除）。只发给 api.github.com。
+  Future<void> setGithubToken(String value) =>
+      store.patch(githubToken: value.trim());
 
   Future<void> setThemeMode(ThemeMode mode) => store.patch(themeMode: mode);
 

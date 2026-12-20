@@ -17,6 +17,7 @@ import 'dart:io';
 import 'package:http/http.dart' as http;
 
 import '../chat/attachments.dart' show Attachment;
+import '../github/github_reader.dart';
 import '../search/web_search.dart';
 import '../usage/usage.dart';
 import 'chat_backend.dart';
@@ -31,10 +32,15 @@ class OpenAiClient extends HttpChatBackend {
     super.clientFactory,
     super.timeout,
     WebSearchService? webSearchService,
-  }) : _injectedSearch = webSearchService;
+    GitHubFileService? githubService,
+  })  : _injectedSearch = webSearchService,
+        _injectedGitHub = githubService;
 
   /// 测试注入口；不传时用 DeepSeek 官方 Search / Fetch API。
   final WebSearchService? _injectedSearch;
+
+  /// 测试注入口；不传时按 `request.githubToken` 创建真实 GitHubReader。
+  final GitHubFileService? _injectedGitHub;
 
   /// `POST {base}/chat/completions`。
   @override
@@ -154,7 +160,9 @@ class OpenAiClient extends HttpChatBackend {
       // 带 tools 的请求必须回传历史轮的 reasoning_content，否则官方 400；
       // 不带 tools 时该字段被官方忽略，所以只在搜索（tools）时回传。
       final reasoning = turn.reasoningContent?.trim() ?? '';
-      if (request.search && turn.isAssistant && reasoning.isNotEmpty) {
+      if ((request.search || request.readGitHub) &&
+          turn.isAssistant &&
+          reasoning.isNotEmpty) {
         message['reasoning_content'] = reasoning;
       }
       if (turn.isUser) {
@@ -213,7 +221,7 @@ class OpenAiClient extends HttpChatBackend {
     late final StreamController<ChatEvent> controller;
     controller = StreamController<ChatEvent>(
       onListen: () => unawaited(
-        _usesClientSearch(request)
+        _usesClientTools(request)
             ? _pumpClientTools(request, controller, client)
             : _pump(request, controller, client),
       ),
@@ -235,7 +243,9 @@ class OpenAiClient extends HttpChatBackend {
   /// 32768 tokens**（2026-11-25 实测：385K tokens 的 PDF 直接 400）。
   static const String _kClientToolSearch = 'web_search';
   static const String _kClientToolReadUrl = 'read_url';
+  static const String _kClientToolGitHub = 'github_read';
   static const int _kMaxToolRounds = 4;
+  static const int _kMaxToolRoundsWithGitHub = 10;
   static const int _kToolResultMaxChars = 12000;
 
   bool get _isDeepSeekProvider =>
@@ -263,38 +273,68 @@ class OpenAiClient extends HttpChatBackend {
     return base.isNotEmpty && key.isNotEmpty;
   }
 
+  /// 外部搜索客户端工具，或 GitHub 仓库读取工具。
+  bool _usesClientTools(ChatRequest request) =>
+      _usesClientSearch(request) || request.readGitHub;
+
   Future<void> _pumpClientTools(
     ChatRequest request,
     StreamController<ChatEvent> controller,
     http.Client client,
   ) async {
+    final wantsSearch = _usesClientSearch(request);
     final config = request.webSearch ??
         const WebSearchConfig(mode: WebSearchMode.external);
     final injected = _injectedSearch;
-    final search = injected ??
-        webSearchServiceFor(config, fallbackApiKey: _searchFallbackKey);
-    if (search == null) {
-      // 理论到不了（_usesClientSearch 已校验）；兜底按服务端工具走。
-      await _pump(request, controller, client);
-      return;
+    WebSearchService? search;
+    if (wantsSearch) {
+      search = injected ??
+          webSearchServiceFor(config, fallbackApiKey: _searchFallbackKey);
+      if (search == null && !request.readGitHub) {
+        // 外部搜索配置失效且没有 GitHub 工具需求；退回旧的服务端工具路径。
+        await _pump(request, controller, client);
+        return;
+      }
+    }
+    final injectedGitHub = _injectedGitHub;
+    GitHubFileService? github;
+    if (request.readGitHub) {
+      github = injectedGitHub ??
+          GitHubReader(token: request.githubToken.trim());
     }
     try {
       final messages = _buildMessages(request);
-      for (var round = 0; round < _kMaxToolRounds; round++) {
+      final maxRounds = request.readGitHub
+          ? _kMaxToolRoundsWithGitHub
+          : _kMaxToolRounds;
+      for (var round = 0; round < maxRounds; round++) {
         if (isCancelled || controller.isClosed) return;
         // 最后一轮不再给工具：强制模型基于已有结果作答，避免轮数用尽没正文。
-        final allowTools = round < _kMaxToolRounds - 1;
+        final allowTools = round < maxRounds - 1;
         final result = await _sendRound(
           request,
           client,
           messages,
           controller,
           allowTools: allowTools,
-          withReadUrl: search.supportsFetch,
+          withSearch: search != null,
+          withReadUrl: search?.supportsFetch ?? false,
+          withGitHub: github != null,
+          // 只有客户端自己声明了 web_search（外部搜索）时才需要关掉 Kado
+          // 内置搜索；GitHub-only 轮且用户开着联网时，让 Kado 内置搜索照常工作。
+          disableKadoWebSearch: !request.search || search != null,
         );
         if (isCancelled || controller.isClosed) return;
         if (!result.wantsTools) {
           controller.add(Done(finishReason: result.finishReason));
+          return;
+        }
+        // 最后一轮没有向模型声明工具；即使它仍返回 tool_calls 也不能再执行，
+        // 否则会多打一次外部/GitHub 请求并浪费额度。
+        if (!allowTools) {
+          if (!controller.isClosed) {
+            controller.add(const Done(finishReason: 'max_tool_rounds'));
+          }
           return;
         }
         final calls = result.toolCalls;
@@ -322,6 +362,7 @@ class OpenAiClient extends HttpChatBackend {
           final content = await _executeToolCall(
             call,
             search,
+            github,
             controller,
             count: config.count,
           );
@@ -339,6 +380,8 @@ class OpenAiClient extends HttpChatBackend {
       }
     } on ApiError catch (error, stackTrace) {
       _report(controller, error, stackTrace);
+    } on SseInterruptedException catch (error, stackTrace) {
+      _report(controller, HttpChatBackend.interruptedError(error), stackTrace);
     } on TimeoutException catch (error, stackTrace) {
       _report(controller, ApiError.timeout(error), stackTrace);
     } on http.ClientException catch (error, stackTrace) {
@@ -347,7 +390,8 @@ class OpenAiClient extends HttpChatBackend {
       _report(controller, ApiError.network(error), stackTrace);
     } finally {
       // 测试注入的 service 由调用方负责释放。
-      if (injected == null) search.dispose();
+      if (injected == null) search?.dispose();
+      if (injectedGitHub == null) github?.dispose();
       releaseClient(client);
       if (!controller.isClosed) unawaited(controller.close());
     }
@@ -359,16 +403,30 @@ class OpenAiClient extends HttpChatBackend {
     List<Map<String, Object?>> messages,
     StreamController<ChatEvent> controller, {
     bool allowTools = true,
+    bool withSearch = true,
     bool withReadUrl = true,
+    bool withGitHub = false,
+    bool disableKadoWebSearch = true,
   }) async {
     final body = _baseBody(request, messages);
     // 最后一轮不带工具：让模型必须给正文，而不是继续无限搜索。
     if (allowTools) {
-      body['tools'] = _clientTools(withReadUrl: withReadUrl);
+      final tools = _clientTools(
+        withSearch: withSearch,
+        withReadUrl: withReadUrl,
+        withGitHub: withGitHub,
+      );
+      // GitHub 工具把请求带进客户端 function-tool 循环，但其它平台（如 DeepSeek
+      // 官方）原本在“服务端搜索”模式下声明的内置搜索工具不能因此丢失。
+      if (!withSearch && request.search && !_isKadoProvider) {
+        tools.addAll(_openAiTools());
+      }
+      body['tools'] = tools;
     }
     final httpRequest = http.Request('POST', _parseChatUri())
-      // 客户端自己执行搜索工具时，Kado 不应再自动跑内置 web_search。
-      ..headers.addAll(_requestHeaders(disableKadoWebSearch: true))
+      ..headers.addAll(
+        _requestHeaders(disableKadoWebSearch: disableKadoWebSearch),
+      )
       ..body = _encodeRequestBody(body);
     final response = await sendStreamed(
       client,
@@ -460,7 +518,12 @@ class OpenAiClient extends HttpChatBackend {
               if (function is Map) {
                 final name = function['name'];
                 if (name is String && name.trim().isNotEmpty) {
-                  call.name = name.trim();
+                  final fragment = name.trim();
+                  if (call.name.isEmpty) {
+                    call.name = fragment;
+                  } else if (call.name != fragment) {
+                    call.name += fragment;
+                  }
                 }
                 final arguments = function['arguments'];
                 if (arguments is String) call.arguments.write(arguments);
@@ -550,32 +613,52 @@ class OpenAiClient extends HttpChatBackend {
     return _RoundResult(
       text: text.toString(),
       reasoning: reasoning.toString(),
-      toolCalls: calls,
+      toolCalls: _normalizeToolCalls(calls),
       finishReason: choice['finish_reason']?.toString(),
     );
   }
 
   static List<_ToolCall> _orderedCalls(Map<int, _ToolCall> calls) {
     final indexes = calls.keys.toList()..sort();
-    final ordered = <_ToolCall>[];
-    for (var i = 0; i < indexes.length; i++) {
-      final call = calls[indexes[i]]!;
-      if (call.id.isEmpty) call.id = 'call_${i + 1}';
+    return _normalizeToolCalls(
+      <_ToolCall>[for (final index in indexes) calls[index]!],
+    );
+  }
+
+  /// 补齐缺失/重复的 tool_call id 与缺失的函数名（流式与非流式共用）。
+  static List<_ToolCall> _normalizeToolCalls(List<_ToolCall> calls) {
+    final usedIds = <String>{};
+    var nextId = 1;
+    for (final call in calls) {
       if (call.name.isEmpty) call.name = _kClientToolSearch;
-      ordered.add(call);
+      if (call.id.isEmpty || usedIds.contains(call.id)) {
+        while (usedIds.contains('call_$nextId')) {
+          nextId++;
+        }
+        call.id = 'call_$nextId';
+      }
+      usedIds.add(call.id);
+      nextId++;
     }
-    return ordered;
+    return calls;
   }
 
   /// 执行一个工具调用并把结果回填给模型（失败也回填，让模型自己兜底）。
   Future<String> _executeToolCall(
     _ToolCall call,
-    WebSearchService search,
+    WebSearchService? search,
+    GitHubFileService? github,
     StreamController<ChatEvent> controller, {
     int count = 8,
   }) async {
     final args = _toolArguments(call.arguments.toString());
+    if (call.name == _kClientToolGitHub) {
+      if (github == null) return '当前请求没有启用 GitHub 读取工具。';
+      return _executeGitHubToolCall(args, github);
+    }
     if (call.name == _kClientToolSearch) {
+      final searchService = search;
+      if (searchService == null) return '当前请求没有启用外部联网搜索工具。';
       final query = (args['query'] ?? '').toString().trim();
       if (query.isEmpty) return '缺少 query 参数，请重新调用。';
       if (!controller.isClosed) {
@@ -584,7 +667,7 @@ class OpenAiClient extends HttpChatBackend {
         );
       }
       try {
-        final items = await search.search(query, count: count);
+        final items = await searchService.search(query, count: count);
         if (!controller.isClosed) {
           controller.add(ToolResult(
             tool: kToolWebSearch,
@@ -621,13 +704,15 @@ class OpenAiClient extends HttpChatBackend {
       }
     }
     if (call.name == _kClientToolReadUrl) {
+      final searchService = search;
+      if (searchService == null) return '当前请求没有启用外部联网读取链接工具。';
       final url = (args['url'] ?? '').toString().trim();
       if (url.isEmpty) return '缺少 url 参数，请重新调用。';
       if (!controller.isClosed) {
         controller.add(ToolResult(tool: kToolReadUrl, running: true, query: url));
       }
       try {
-        final page = await search.fetchPage(url);
+        final page = await searchService.fetchPage(url);
         if (!controller.isClosed) {
           controller.add(ToolResult(
             tool: kToolReadUrl,
@@ -652,32 +737,76 @@ class OpenAiClient extends HttpChatBackend {
     return '未知工具：${call.name}';
   }
 
+  /// 执行 `github_read`：把模型传的链接/行范围交给 GitHubReader，原样回填 JSON。
+  Future<String> _executeGitHubToolCall(
+    Map<String, Object?> args,
+    GitHubFileService github,
+  ) async {
+    final url = (args['url'] ?? '').toString().trim();
+    if (url.isEmpty) return '缺少 url 参数，请重新调用 github_read。';
+    final path = (args['path'] ?? '').toString().trim();
+    final ref = (args['ref'] ?? '').toString().trim();
+    final startLine = _positiveIntArg(args['start_line'], 1);
+    final startColumn = _positiveIntArg(args['start_column'], 1);
+    final lineCount = _positiveIntArg(
+      args['line_count'],
+      kGitHubToolDefaultLines,
+    );
+    try {
+      final result = await github.read(
+        url: url,
+        path: path.isEmpty ? null : path,
+        ref: ref.isEmpty ? null : ref,
+        startLine: startLine,
+        startColumn: startColumn,
+        lineCount: lineCount.clamp(1, kGitHubToolMaxLines),
+      );
+      return result.toolContent;
+    } on GitHubReadException catch (error) {
+      return 'GitHub 读取失败：${error.message}';
+    } catch (error) {
+      return 'GitHub 读取失败：$error';
+    }
+  }
+
+  static int _positiveIntArg(Object? value, int fallback) {
+    if (value is num) return value.toInt() < 1 ? 1 : value.toInt();
+    if (value is String) {
+      final parsed = int.tryParse(value.trim());
+      if (parsed != null) return parsed < 1 ? 1 : parsed;
+    }
+    return fallback;
+  }
+
   /// function 工具声明（普通 OpenAI `type: function`，不触发扩展模式）。
   ///
   /// [withReadUrl] 为 false 时（博查 / Brave 只有搜索）不声明 `read_url`。
   static List<Map<String, Object?>> _clientTools({
+    required bool withSearch,
     required bool withReadUrl,
+    required bool withGitHub,
   }) =>
       <Map<String, Object?>>[
-        <String, Object?>{
-          'type': 'function',
-          'function': <String, Object?>{
-            'name': _kClientToolSearch,
-            'description': '联网搜索网页。需要最新信息、外部资料或核实事实时调用；'
-                'query 用关键词，不要写成整段问题。',
-            'parameters': <String, Object?>{
-              'type': 'object',
-              'properties': <String, Object?>{
-                'query': <String, Object?>{
-                  'type': 'string',
-                  'description': '搜索关键词',
+        if (withSearch)
+          <String, Object?>{
+            'type': 'function',
+            'function': <String, Object?>{
+              'name': _kClientToolSearch,
+              'description': '联网搜索网页。需要最新信息、外部资料或核实事实时调用；'
+                  'query 用关键词，不要写成整段问题。',
+              'parameters': <String, Object?>{
+                'type': 'object',
+                'properties': <String, Object?>{
+                  'query': <String, Object?>{
+                    'type': 'string',
+                    'description': '搜索关键词',
+                  },
                 },
+                'required': <String>['query'],
               },
-              'required': <String>['query'],
             },
           },
-        },
-        if (withReadUrl)
+        if (withSearch && withReadUrl)
           <String, Object?>{
             'type': 'function',
             'function': <String, Object?>{
@@ -695,7 +824,64 @@ class OpenAiClient extends HttpChatBackend {
               },
             },
           },
+        if (withGitHub) _githubReadTool(),
       ];
+
+  /// GitHub 仓库读取工具：目录列表 + 按行分页读文本/代码，不做无提示截断。
+  static Map<String, Object?> _githubReadTool() => <String, Object?>{
+        'type': 'function',
+        'function': <String, Object?>{
+          'name': _kClientToolGitHub,
+          'description':
+              '读取 GitHub 仓库的目录或文本文件（代码、README、Markdown、配置、CSV、JSON、YAML、ipynb 等）。'
+              '当用户贴了 github.com / raw.githubusercontent.com 链接或要求阅读仓库代码/文档时，'
+              '必须优先用本工具读取仓库原文，不要猜文件内容，也不要用网页搜索摘要代替源码。'
+              '支持仓库根、/tree/ 目录、/blob/ 或 /raw/ 文件、raw.githubusercontent.com 链接，'
+              '也可传 owner/repo 配合 path/ref。长文件分页返回 content、total_lines、has_more、'
+              'next_start_line、next_start_column；has_more=true 时必须继续调用继续读，'
+              '不要声称已经读完未读取的部分。目录结果返回 entries（name/path/type/size_bytes），'
+              '可再用 github_read 读取其中 path。'
+              '私有仓库或 404 时，请让用户在 Keepsake「设置 → GitHub 访问令牌」填写 Token；'
+              '绝对不要让用户在聊天里发送或粘贴 Token。',
+          'parameters': <String, Object?>{
+            'type': 'object',
+            'properties': <String, Object?>{
+              'url': <String, Object?>{
+                'type': 'string',
+                'description': 'GitHub 仓库/目录/文件链接，或 owner/repo。',
+              },
+              'path': <String, Object?>{
+                'type': 'string',
+                'description': '可选：仓库内相对路径；提供时覆盖 URL 中的路径，'
+                    '用于继续浏览/读取同一仓库的其他文件。',
+              },
+              'ref': <String, Object?>{
+                'type': 'string',
+                'description': '可选：分支、标签或 commit SHA；省略时用 URL 中的 ref 或仓库默认分支。',
+              },
+              'start_line': <String, Object?>{
+                'type': 'integer',
+                'minimum': 1,
+                'description': '起始行号（从 1 开始）；对目录则是起始条目序号（从 1 开始）。默认 1。',
+              },
+              'start_column': <String, Object?>{
+                'type': 'integer',
+                'minimum': 1,
+                'description': '起始列（单行超长时用上一页的 next_start_column）；默认 1。',
+              },
+              'line_count': <String, Object?>{
+                'type': 'integer',
+                'minimum': 1,
+                'maximum': kGitHubToolMaxLines,
+                'description': '本次最多读取多少行（对目录是最多返回多少条目）；'
+                    '默认 $kGitHubToolDefaultLines。文件最多 $kGitHubToolMaxLines 行，'
+                    '目录最多 $kGitHubToolMaxDirectoryEntries 条。超长文档或目录请按下一页游标继续读。',
+              },
+            },
+            'required': <String>['url'],
+          },
+        },
+      };
 
   static Map<String, Object?> _toolArguments(String raw) {
     final text = raw.trim();
