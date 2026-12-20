@@ -183,7 +183,8 @@ const List<ProviderPreset> providerPresets = <ProviderPreset>[
       'deepseek-ai/DeepSeek-V4.1-Flash',
       'deepseek-ai/DeepSeek-V4-Pro',
     ],
-    defaultModel: 'deepseek-ai/DeepSeek-V4-Flash',
+    // 硅基流动的 V4.1-Flash 已在 2026-12-18 更新到 1214（模型 id 不变）。
+    defaultModel: 'deepseek-ai/DeepSeek-V4.1-Flash',
     supportsThinking: true,
   ),
   ProviderPreset(
@@ -563,31 +564,174 @@ AiProvider newProvider({ProviderPreset? preset, String? apiKey, String? model}) 
 // ---------------------------------------------------------------------------
 
 /// `GET {base}/models` 的 `data[]` 条目。
+///
+/// DeepSeek 官方（1214 起）还会带机器可读元数据：`name` / `context_window` /
+/// `max_output_tokens` / `input_modalities` / `output_modalities` /
+/// `effort.supported_levels` / `effort.default_level`
+/// （https://api-docs.deepseek.com/zh-cn/api/list-models/）。
+/// 其它平台只返回 `id`（可能还有 `owned_by`）时，其余字段保持缺省。
 class ProviderModel {
-  const ProviderModel({required this.id, this.ownedBy});
+  const ProviderModel({
+    required this.id,
+    this.ownedBy,
+    this.name,
+    this.contextWindow,
+    this.maxOutputTokens,
+    this.inputModalities = const <String>[],
+    this.outputModalities = const <String>[],
+    this.effortLevels = const <String>[],
+    this.defaultEffort,
+  });
 
   final String id;
   final String? ownedBy;
 
-  factory ProviderModel.fromJson(Map<String, Object?> json) => ProviderModel(
-        id: (json['id'] ?? json['model'] ?? '').toString(),
-        ownedBy: (json['owned_by'] ?? json['ownedBy'])?.toString(),
-      );
+  /// 展示名（如 `DeepSeek-V4.1-Flash`）；服务端没给时为 null。
+  final String? name;
+
+  /// 上下文窗口总容量（输入 + 输出 tokens）。
+  final int? contextWindow;
+
+  /// 单次响应的输出上限（`max_tokens` 可接受的最大值）。
+  final int? maxOutputTokens;
+
+  /// 模型接受的输入模态（`text` / `image` …）。
+  final List<String> inputModalities;
+
+  /// 模型可生成的输出模态。
+  final List<String> outputModalities;
+
+  /// 开启思考模式时支持的 effort 档位（`low` / `high` / `max` …）。
+  final List<String> effortLevels;
+
+  /// 未指定强度时服务端使用的默认档位。
+  final String? defaultEffort;
+
+  /// 是否接受图片输入。
+  bool get supportsImage => inputModalities.contains('image');
+
+  factory ProviderModel.fromJson(Map<String, Object?> json) {
+    final effortRaw = json['effort'];
+    final effort = effortRaw is Map
+        ? Map<String, Object?>.from(effortRaw)
+        : const <String, Object?>{};
+    return ProviderModel(
+      id: (json['id'] ?? json['model'] ?? json['name'] ?? '')
+          .toString()
+          .trim(),
+      ownedBy: _optionalText(
+        json['owned_by'] ?? json['ownedBy'] ?? json['provider'],
+      ),
+      name: _optionalText(json['name']),
+      contextWindow: _intOf(json['context_window'] ?? json['contextWindow']),
+      maxOutputTokens: _intOf(
+        json['max_output_tokens'] ?? json['maxOutputTokens'],
+      ),
+      inputModalities: _stringsOf(
+        json['input_modalities'] ?? json['inputModalities'],
+      ),
+      outputModalities: _stringsOf(
+        json['output_modalities'] ?? json['outputModalities'],
+      ),
+      effortLevels: _stringsOf(
+        effort['supported_levels'] ?? effort['supportedLevels'],
+      ),
+      defaultEffort: _optionalText(
+        effort['default_level'] ?? effort['defaultLevel'],
+      ),
+    );
+  }
 
   Map<String, Object?> toJson() => <String, Object?>{
         'id': id,
         if (ownedBy != null) 'owned_by': ownedBy,
+        if (name != null) 'name': name,
+        if (contextWindow != null) 'context_window': contextWindow,
+        if (maxOutputTokens != null) 'max_output_tokens': maxOutputTokens,
+        if (inputModalities.isNotEmpty) 'input_modalities': inputModalities,
+        if (outputModalities.isNotEmpty) 'output_modalities': outputModalities,
+        if (effortLevels.isNotEmpty)
+          'effort': <String, Object?>{
+            'supported_levels': effortLevels,
+            if (defaultEffort != null) 'default_level': defaultEffort,
+          },
       };
 
   @override
   bool operator ==(Object other) =>
-      other is ProviderModel && other.id == id && other.ownedBy == ownedBy;
+      other is ProviderModel &&
+      other.id == id &&
+      other.ownedBy == ownedBy &&
+      other.name == name &&
+      other.contextWindow == contextWindow &&
+      other.maxOutputTokens == maxOutputTokens &&
+      _sameStrings(other.inputModalities, inputModalities) &&
+      _sameStrings(other.outputModalities, outputModalities) &&
+      _sameStrings(other.effortLevels, effortLevels) &&
+      other.defaultEffort == defaultEffort;
 
   @override
-  int get hashCode => Object.hash(id, ownedBy);
+  int get hashCode => Object.hash(
+        id,
+        ownedBy,
+        name,
+        contextWindow,
+        maxOutputTokens,
+        Object.hashAll(inputModalities),
+        Object.hashAll(outputModalities),
+        Object.hashAll(effortLevels),
+        defaultEffort,
+      );
 
   @override
-  String toString() => 'ProviderModel($id)';
+  String toString() => 'ProviderModel($id${name == null ? '' : ', $name'})';
+}
+
+/// 在 `/models` 的结果里查 [modelId] 的上下文窗口。
+///
+/// 只有返回了 `context_window` 元数据的平台（DeepSeek 官方）才有值。
+int? contextWindowForModel(List<ProviderModel> models, String modelId) {
+  final wanted = modelId.trim();
+  if (wanted.isEmpty) return null;
+  for (final model in models) {
+    if (model.id == wanted) {
+      final window = model.contextWindow;
+      return window != null && window > 0 ? window : null;
+    }
+  }
+  return null;
+}
+
+String? _optionalText(Object? value) {
+  if (value == null) return null;
+  final text = value.toString().trim();
+  return text.isEmpty ? null : text;
+}
+
+int? _intOf(Object? value) {
+  if (value is int) return value;
+  if (value is num) return value.toInt();
+  if (value is String) return int.tryParse(value.trim());
+  return null;
+}
+
+List<String> _stringsOf(Object? value) {
+  if (value is! List) return const <String>[];
+  final result = <String>[];
+  for (final item in value) {
+    final text = item?.toString().trim() ?? '';
+    if (text.isNotEmpty) result.add(text);
+  }
+  return List<String>.unmodifiable(result);
+}
+
+bool _sameStrings(List<String> left, List<String> right) {
+  if (identical(left, right)) return true;
+  if (left.length != right.length) return false;
+  for (var i = 0; i < left.length; i++) {
+    if (left[i] != right[i]) return false;
+  }
+  return true;
 }
 
 // ---------------------------------------------------------------------------

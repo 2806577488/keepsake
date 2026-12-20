@@ -144,17 +144,11 @@ List<ProviderModel> _findModels(Object? decoded) {
     }
     if (node is Map) {
       final map = Map<String, Object?>.from(node);
-      final id = (map['id'] ?? map['model'] ?? map['name'] ?? '').toString().trim();
-      if (id.isEmpty) return;
-      final ownedBy = map['owned_by'] ?? map['ownedBy'] ?? map['provider'];
-      models.add(
-        ProviderModel(
-          id: id,
-          ownedBy: ownedBy?.toString().trim().isEmpty ?? true
-              ? null
-              : ownedBy.toString().trim(),
-        ),
-      );
+      // 整条交给 ProviderModel 解析：DeepSeek 官方还会带 name / context_window /
+      // max_output_tokens / effort 等元数据，别只留 id 和 owned_by。
+      final model = ProviderModel.fromJson(map);
+      if (model.id.isEmpty) return;
+      models.add(model);
     }
   }
 

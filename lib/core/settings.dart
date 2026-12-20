@@ -32,7 +32,10 @@ const String kDefaultSystemPrompt =
 const int kDefaultContextKeepRounds = 20;
 
 /// 模型上下文窗口默认值（用于计算「本会话占用率」，可在设置 → 用量里改）。
-const int kDefaultContextWindowTokens = 128000;
+///
+/// DeepSeek-V4.1-Flash-1214（`deepseek-flash`）与 `deepseek-v4-pro` 都是 1M；
+/// 从 `/models` 的 `context_window` 元数据拉取模型时还会按实际值覆盖。
+const int kDefaultContextWindowTokens = 1000000;
 
 /// 上下文窗口允许范围（1k–1M，设置页校验用）。
 const int kMinContextWindowTokens = 1000;

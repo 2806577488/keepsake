@@ -370,13 +370,30 @@ class _ProviderEditSheetState extends ConsumerState<ProviderEditSheet> {
         for (final item in fetched)
           if (item.id.trim().isNotEmpty) item.id.trim(),
       ];
+      final selectedId = _model.text.trim().isNotEmpty
+          ? _model.text.trim()
+          : (ids.isEmpty ? '' : ids.first);
+      final contextWindow = contextWindowForModel(fetched, selectedId);
       setState(() {
         if (ids.isNotEmpty) {
           _models = ids;
           if (_model.text.trim().isEmpty) _model.text = ids.first;
         }
       });
-      _toast(ids.isEmpty ? '这个平台没有返回模型列表' : '已拉取 ${ids.length} 个模型');
+      if (contextWindow != null) {
+        // DeepSeek 官方 `/models` 带 context_window 元数据（1214：1048576）；
+        // 顺手把「占用率」的分母按当前模型改对，省得手工填 128000。
+        await ref
+            .read(settingsProvider.notifier)
+            .setContextWindowTokens(contextWindow);
+      }
+      if (!mounted) return;
+      _toast(
+        ids.isEmpty
+            ? '这个平台没有返回模型列表'
+            : '已拉取 ${ids.length} 个模型'
+                '${contextWindow == null ? '' : '，并按模型元数据更新上下文窗口'}',
+      );
     } catch (error) {
       _toast('拉取模型失败：${_errorText(error)}');
     } finally {

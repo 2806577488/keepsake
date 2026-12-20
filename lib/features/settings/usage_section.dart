@@ -4,7 +4,7 @@
 /// 1. `TotalUsageTile`（`usage_total_tile.dart`）：全局累计 + 重置；
 /// 2. `PerSessionUsageTile`：进入 `SessionUsageScreen` 查看每个对话的占用；
 /// 3. `BalanceTile`：DeepSeek 官方余额（剩余/已用/剩余率），进入 `BalanceScreen` 看明细；
-/// 4. `ContextWindowTile`：模型上下文窗口（默认 128000，范围 1k–1M）。
+/// 4. `ContextWindowTile`：模型上下文窗口（默认 1M，范围 1k–1M）。
 ///
 /// 余额只支持 DeepSeek 官方预设；其它平台点击给提示。
 library;

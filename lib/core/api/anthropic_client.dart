@@ -31,7 +31,11 @@ import 'model_list.dart'
 import 'provider_models.dart';
 import 'sse.dart';
 
-/// Anthropic API 默认 `max_tokens`（必填字段；[推断] 4k 起步）。
+/// 非 DeepSeek 的 Anthropic 兼容平台默认 `max_tokens`（必填字段；[推断] 4k 起步）。
+///
+/// DeepSeek 官方不走这个值：其 Messages API 的 HTTP 请求允许省略 `max_tokens`，
+/// 默认值与有效上限由模型、思考模式和推理强度决定；固定 4096 会把开启思考后的
+/// 长回答截断。见 https://api-docs.deepseek.com/zh-cn/guides/anthropic_api
 const int kDefaultAnthropicMaxTokens = 4096;
 
 /// 用 `source.type=file` 引用已上传文件时必须带的 beta 头。
@@ -72,6 +76,13 @@ class AnthropicClient extends HttpChatBackend {
     }
     return base;
   }
+
+  /// 是否 DeepSeek 官方（`api.deepseek.com`）。
+  ///
+  /// 官方 Messages API 的 HTTP 请求可省略 `max_tokens`（默认值随模型 / 思考模式 /
+  /// 推理强度而定）。固定发 4096 会把开启思考后的长回答截断，所以官方缺省时不发。
+  bool get _isDeepSeekOfficial =>
+      normalizedBase.toLowerCase().contains('api.deepseek.com');
 
   /// `POST {anthropicBase}/messages`。
   @override
@@ -143,14 +154,18 @@ class AnthropicClient extends HttpChatBackend {
       throw ApiError('先填一个模型名', kind: ApiErrorKind.parse);
     }
 
+    final maxTokens = request.maxTokens;
     final body = <String, Object?>{
       'model': model,
       'messages': messages,
-      'max_tokens': (request.maxTokens != null && request.maxTokens! > 0)
-          ? request.maxTokens
-          : kDefaultAnthropicMaxTokens,
       'stream': true,
     };
+    if (maxTokens != null && maxTokens > 0) {
+      body['max_tokens'] = maxTokens;
+    } else if (!_isDeepSeekOfficial) {
+      // Anthropic 官方协议要求必填；其它兼容平台沿用 4096 的保守默认。
+      body['max_tokens'] = kDefaultAnthropicMaxTokens;
+    }
     final system = _systemText(request);
     if (system.isNotEmpty) {
       body['system'] = system;
