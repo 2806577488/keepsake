@@ -593,10 +593,10 @@ class _ChatScreenState extends ConsumerState<ChatScreen> {
       _toast('还没填 API Key：去「设置 → AI 平台」补上再试');
       return false;
     }
-    if (!state.canAttach && !provider.supportsFiles) {
+    if (!state.canAttach && !providerSupportsAttachments(provider)) {
       _toast(
         kAttachUnsupportedMessage.trim().isEmpty
-            ? ' 暂不支持附件（只有 DeepSeek 的 Files API 支持），请改成发文字'
+            ? ' 暂不支持附件，请改成发文字'
             : kAttachUnsupportedMessage,
       );
       return false;

@@ -24,6 +24,7 @@ class ProviderConfig {
     this.supportsThinking = false,
     this.supportsSearch = false,
     this.supportsFiles = false,
+    this.supportsImages = false,
     this.supportsAsr = false,
     this.supportsTts = false,
   });
@@ -41,6 +42,7 @@ class ProviderConfig {
   final bool supportsThinking;
   final bool supportsSearch;
   final bool supportsFiles;
+  final bool supportsImages;
   final bool supportsAsr;
   final bool supportsTts;
 
@@ -116,6 +118,7 @@ class ProviderConfigResolver {
       supportsThinking: provider.supportsThinking,
       supportsSearch: provider.supportsSearch,
       supportsFiles: provider.supportsFiles,
+      supportsImages: provider.supportsImages,
       supportsAsr: provider.supportsAsr,
       supportsTts: provider.supportsTts,
     );

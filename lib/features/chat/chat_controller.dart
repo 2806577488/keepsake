@@ -21,6 +21,7 @@ library;
 
 import 'dart:async';
 import 'dart:convert';
+import 'dart:io';
 import 'dart:math' as math;
 
 import 'package:drift/drift.dart' show Value;
@@ -74,7 +75,7 @@ const String kConnectionLostMessage = '连接中断，没有收到结束标记';
 
 /// 附件不支持时的固定提示（ui-strings §2 原文，前置空格也照抄）。
 const String kAttachUnsupportedMessage =
-    ' 暂不支持附件（只有 DeepSeek 的 Files API 支持），请改成发文字';
+    ' 当前平台不支持附件，请改成发文字';
 
 /// 上传失败前缀（ui-strings §3）。
 const String kUploadFailedPrefix = '上传失败：';
@@ -682,7 +683,7 @@ class ChatController extends Notifier<ChatUiState> {
       providerId: provider?.id ?? '',
       providerName: provider?.name ?? '',
       model: _currentModel(provider, settings),
-      canAttach: provider?.supportsFiles ?? false,
+      canAttach: providerSupportsAttachments(provider),
       searchEnabled: _searchEnabled,
       thinkingEnabled: _thinkingEnabled,
       thinkingLevel: _effectiveThinkingLevel,
@@ -698,7 +699,7 @@ class ChatController extends Notifier<ChatUiState> {
     final name = provider?.name ?? '';
     final id = provider?.id ?? '';
     final model = _currentModel(provider, settings);
-    final canAttach = provider?.supportsFiles ?? false;
+    final canAttach = providerSupportsAttachments(provider);
     // 会话覆盖优先：设置页改默认值不会覆盖当前会话里已经选过的值
     // （`_sessionThinkingEnabled` 为 null 时才回落到全局默认）。
     _thinkingEnabled = _effectiveThinking(provider);
@@ -961,7 +962,7 @@ class ChatController extends Notifier<ChatUiState> {
       providerId: provider?.id ?? '',
       providerName: provider?.name ?? '',
       model: _currentModel(provider, ref.read(settingsProvider)),
-      canAttach: provider?.supportsFiles ?? false,
+      canAttach: providerSupportsAttachments(provider),
       searchEnabled: _searchEnabled && (provider?.supportsSearch ?? false),
       thinkingEnabled: _thinkingEnabled,
       thinkingLevel: _effectiveThinkingLevel,
@@ -1060,6 +1061,19 @@ class ChatController extends Notifier<ChatUiState> {
       mime: mime,
     );
     if (ruleError != null) return ruleError;
+    final provider = _resolveProvider();
+    if (isKadoProvider(provider)) {
+      // Kado 没有 Files API：只支持 PNG/JPEG 图片内联成 base64 data URL。
+      final probe = attachments.Attachment(
+        id: '',
+        fileName: name,
+        mime: mime ?? attachments.AttachmentRules.mimeOf(name),
+        path: path,
+      );
+      if (kadoInlineImageMimeOf(probe) == null) {
+        return kKadoImageOnlyMessage;
+      }
+    }
     if (state.pendingAttachments.length >=
         attachments.AttachmentRules.maxPerMessage) {
       return attachments.AttachmentRules.tooManyMessage;
@@ -1311,7 +1325,14 @@ class ChatController extends Notifier<ChatUiState> {
       if (row.role == ChatRole.system) continue;
       final blocks = blk.decodeBlocks(row.content);
       final content = blk.blocksToApi(blocks);
-      if (content.trim().isEmpty) continue;
+      // 纯图片（没有文字）的 user 轮也必须进请求，否则模型看不到图。
+      final rowAttachments = <attachments.Attachment>[
+        for (final view
+            in _attachmentsByMessage[row.id] ?? const <ChatAttachmentView>[])
+          if (_attachmentUsable(provider, view))
+            view.toAttachment(sessionId: _sessionId, messageId: row.id),
+      ];
+      if (content.trim().isEmpty && rowAttachments.isEmpty) continue;
       history.add(
         ChatTurn(
           role: row.role,
@@ -1323,13 +1344,7 @@ class ChatController extends Notifier<ChatUiState> {
               : null,
           // v0.4.47：每轮带自己的附件。只在最后一条 user 挂附件的话，
           // 上一轮的图片第二轮就从请求里消失了，模型会「不记得发过图」。
-          attachments: <attachments.Attachment>[
-            for (final view
-                in _attachmentsByMessage[row.id] ??
-                    const <ChatAttachmentView>[])
-              if (view.uploaded)
-                view.toAttachment(sessionId: _sessionId, messageId: row.id),
-          ],
+          attachments: rowAttachments,
         ),
       );
       historyIds.add(row.id);
@@ -1378,7 +1393,7 @@ class ChatController extends Notifier<ChatUiState> {
       for (final view
           in _attachmentsByMessage[upToMessageId] ??
               const <ChatAttachmentView>[])
-        if (view.uploaded)
+        if (_attachmentUsable(provider, view))
           view.toAttachment(sessionId: _sessionId, messageId: upToMessageId),
     ];
 
@@ -2474,7 +2489,7 @@ class ChatController extends Notifier<ChatUiState> {
       model: _currentModel(provider, settings),
       branchIndex: last?.branchIndex ?? 1,
       branchCount: last?.branchCount ?? 1,
-      canAttach: provider?.supportsFiles ?? false,
+      canAttach: providerSupportsAttachments(provider),
       searchEnabled: _searchEnabled && (provider?.supportsSearch ?? false),
       thinkingEnabled: _thinkingEnabled,
       thinkingLevel: _effectiveThinkingLevel,
@@ -2852,12 +2867,26 @@ class ChatController extends Notifier<ChatUiState> {
   Future<List<ChatAttachmentView>> _uploadPending(AiProvider provider) async {
     final pending = state.pendingAttachments;
     if (pending.isEmpty) return const <ChatAttachmentView>[];
-    if (!provider.supportsFiles) {
+    if (!providerSupportsAttachments(provider)) {
       throw const _UploadAbort(kAttachUnsupportedMessage);
     }
     // 没配 Key 时上传必然失败，直接给明确原因（不要落到「网络错误」）。
     if (provider.apiKey.trim().isEmpty) {
       throw const _UploadAbort('当前平台没有配置 API Key，无法上传附件');
+    }
+    // Kado 没有 Files API：PNG/JPEG 图片不走网络上传，发送时内联成 base64。
+    if (!provider.supportsFiles && provider.supportsImages) {
+      for (final view in pending) {
+        if (kadoInlineImageMimeOf(view.toAttachment()) == null) {
+          throw const _UploadAbort(kKadoImageOnlyMessage);
+        }
+        if (!File(view.path).existsSync()) {
+          throw _UploadAbort(
+            attachments.AttachmentRules.missingFileMessage(view.path),
+          );
+        }
+      }
+      return pending;
     }
     if (state.uploading) return pending;
     state = state.copyWith(uploading: true, error: null);
@@ -2921,6 +2950,17 @@ class ChatController extends Notifier<ChatUiState> {
       client.close();
       state = state.copyWith(uploading: false);
     }
+  }
+
+  /// 这条附件能否进入请求：Files API 已上传，或本平台支持图片内联输入。
+  bool _attachmentUsable(AiProvider provider, ChatAttachmentView view) {
+    if (provider.supportsFiles && view.uploaded) return true;
+    if (!provider.supportsImages) return false;
+    if (!view.isImage || view.path.trim().isEmpty) return false;
+    if (isKadoProvider(provider)) {
+      return kadoInlineImageMimeOf(view.toAttachment()) != null;
+    }
+    return true;
   }
 
   // -------------------------------------------------------------------------

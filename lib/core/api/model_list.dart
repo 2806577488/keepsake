@@ -70,7 +70,7 @@ Future<List<ProviderModel>> fetchProviderModels({
         kind: ApiErrorKind.parse,
       );
     }
-    return _findModels(decoded);
+    return _withKnownKadoMetadata(baseUrl, _findModels(decoded));
   } on TimeoutException catch (error) {
     throw ApiError.timeout(error);
   } on http.ClientException catch (error) {
@@ -199,4 +199,32 @@ List<ProviderModel> _findModels(Object? decoded) {
     if (seen.add(model.id)) result.add(model);
   }
   return result;
+}
+
+/// Kado 的 `GET /v1/models` 只返回 id，不附带上下文窗口；文档公布 `kado`
+/// 为 128K、支持文本+图片输入。补上只影响占用率计算/展示，不覆盖服务端字段。
+List<ProviderModel> _withKnownKadoMetadata(
+  String baseUrl,
+  List<ProviderModel> models,
+) {
+  if (!isKadoBaseUrl(baseUrl)) return models;
+  return <ProviderModel>[
+    for (final model in models)
+      if (model.id == kKadoDefaultModel && model.contextWindow == null)
+        ProviderModel(
+          id: model.id,
+          ownedBy: model.ownedBy,
+          name: model.name ?? 'Kado Standard',
+          contextWindow: kKadoContextWindowTokens,
+          maxOutputTokens: model.maxOutputTokens,
+          inputModalities: model.inputModalities.isEmpty
+              ? const <String>['text', 'image']
+              : model.inputModalities,
+          outputModalities: model.outputModalities,
+          effortLevels: model.effortLevels,
+          defaultEffort: model.defaultEffort,
+        )
+      else
+        model,
+  ];
 }

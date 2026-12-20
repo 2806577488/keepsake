@@ -275,13 +275,15 @@ class _ProviderEditSheetState extends ConsumerState<ProviderEditSheet> {
   // -------------------------------------------------------------------------
 
   void _applyPreset(ProviderPreset preset) {
+    final previousName = _preset.name;
+    final shouldRename = !_isEditing ||
+        _name.text.trim().isEmpty ||
+        _name.text.trim() == previousName;
     setState(() {
       _preset = preset;
       _kind = preset.kind;
       _models = List<String>.of(preset.models);
-      if (_name.text.trim().isEmpty || !_isEditing) {
-        _name.text = preset.name;
-      }
+      if (shouldRename) _name.text = preset.name;
       _base.text = preset.baseUrl;
       if (preset.defaultModel.isNotEmpty) _model.text = preset.defaultModel;
     });
@@ -312,14 +314,27 @@ class _ProviderEditSheetState extends ConsumerState<ProviderEditSheet> {
 
     final AiProvider draft;
     if (widget.provider != null) {
-      draft = widget.provider!.copyWith(
-        name: name.isEmpty ? _preset.name : name,
-        baseUrl: base,
-        apiKey: key,
-        model: model,
-        kind: _kind,
-        models: _models,
-      );
+      final previous = widget.provider!;
+      if (previous.presetId != _preset.id) {
+        // 编辑时换成另一个预设（如 DeepSeek → Kado）：能力位也要跟新预设走，
+        // 不能沿用旧平台的 supportsFiles/thinking/search 等。
+        draft = providerFromPreset(
+          _preset,
+          apiKey: key,
+          model: model,
+          name: name.isEmpty ? _preset.name : name,
+          kind: _kind,
+        ).copyWith(id: previous.id, baseUrl: base, models: _models);
+      } else {
+        draft = previous.copyWith(
+          name: name.isEmpty ? _preset.name : name,
+          baseUrl: base,
+          apiKey: key,
+          model: model,
+          kind: _kind,
+          models: _models,
+        );
+      }
     } else {
       // 新增：第一次保存后记住 id，避免「拉取模型 → 再保存」重复插入一条平台。
       final id = _savedId ?? newProviderId();
@@ -554,18 +569,41 @@ class _ProviderEditSheetState extends ConsumerState<ProviderEditSheet> {
                   minimumSize: const Size(64, 32),
                 ),
                 icon: const Icon(Icons.open_in_new, size: 18),
-                label: const Text('还没有 Key？去 DeepSeek 开放平台获取'),
+                label: Text(
+                  _preset.id == presetKadoId
+                      ? '还没有 Key？去 Kado 获取'
+                      : '还没有 Key？去 DeepSeek 开放平台获取',
+                ),
                 onPressed: () async {
+                  final isKado = _preset.id == presetKadoId;
                   final ok = await launchUrl(
-                    Uri.parse('https://platform.deepseek.com/api_keys'),
+                    Uri.parse(
+                      isKado
+                          ? 'https://kado.so/sign-up'
+                          : 'https://platform.deepseek.com/api_keys',
+                    ),
                     mode: LaunchMode.externalApplication,
                   );
                   if (!ok) {
-                    _toast('打不开浏览器，请手动访问 platform.deepseek.com/api_keys');
+                    _toast(
+                      isKado
+                          ? '打不开浏览器，请手动访问 kado.so/sign-up'
+                          : '打不开浏览器，请手动访问 platform.deepseek.com/api_keys',
+                    );
                   }
                 },
               ),
             ),
+            if (_preset.id == presetKadoId)
+              Padding(
+                padding: const EdgeInsets.only(top: 2, bottom: 4),
+                child: Text(
+                  'Kado Workspace Key 仅适合自用：只存本机；公开分发请改用 Kado OAuth PKCE。',
+                  style: theme.textTheme.bodySmall?.copyWith(
+                    color: theme.colorScheme.onSurfaceVariant,
+                  ),
+                ),
+              ),
             const SizedBox(height: 8),
             TextField(
               controller: _model,

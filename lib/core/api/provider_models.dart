@@ -36,7 +36,7 @@ enum ProviderKind {
   }
 }
 
-/// 内置预设（11 官方 + 2 自定义）。
+/// 内置预设（12 官方 + 2 自定义）。
 ///
 /// 全部为 `const`：`providerPresets` 是不可变常量表，UI 直接遍历。
 class ProviderPreset {
@@ -50,6 +50,7 @@ class ProviderPreset {
     this.supportsThinking = false,
     this.supportsSearch = false,
     this.supportsFiles = false,
+    this.supportsImages = false,
     this.supportsAsr = false,
     this.supportsTts = false,
     this.isCustom = false,
@@ -74,7 +75,12 @@ class ProviderPreset {
 
   final bool supportsThinking;
   final bool supportsSearch;
+
+  /// DeepSeek Files API（上传文件拿 `file_id`）。
   final bool supportsFiles;
+
+  /// OpenAI `image_url` 图片输入（Kado：本地图片内联为 base64 data URL）。
+  final bool supportsImages;
   final bool supportsAsr;
   final bool supportsTts;
 
@@ -101,6 +107,7 @@ class ProviderPreset {
         'supports_thinking': supportsThinking,
         'supports_search': supportsSearch,
         'supports_files': supportsFiles,
+        'supports_images': supportsImages,
         'supports_asr': supportsAsr,
         'supports_tts': supportsTts,
         'is_custom': isCustom,
@@ -115,6 +122,7 @@ class ProviderPreset {
 // ---------------------------------------------------------------------------
 
 const String presetDeepSeekId = 'deepseek';
+const String presetKadoId = 'kado';
 const String presetMoonshotId = 'moonshot';
 const String presetZhipuId = 'zhipu';
 const String presetSiliconFlowId = 'siliconflow';
@@ -132,10 +140,18 @@ const String presetCustomAnthropicId = 'custom-anthropic';
 const String kDefaultModelName = 'deepseek-flash';
 const String kProModelName = 'deepseek-v4-pro';
 
+/// Kado Managed Free 的接口地址与唯一公开模型。
+const String kKadoBaseUrl = 'https://api.kado.so/v1';
+const String kKadoDefaultModel = 'kado';
+
+/// Kado 文档公布的 Kado Standard 上下文窗口（128K）与单请求体上限（2 MiB）。
+const int kKadoContextWindowTokens = 128000;
+const int kKadoMaxRequestBodyBytes = 2 * 1024 * 1024;
+
 /// 思考强度档位标签（ui-strings §2 [确定]：高 / 中 / 低）。
 const List<String> kThinkingLevelLabels = <String>['低', '中', '高'];
 
-/// 13 个内置预设：11 个官方 + 2 个自定义。
+/// 14 个内置预设：12 个官方 + 2 个自定义。
 ///
 /// 模型候选归属为 **[推断]**（AOT 字符串表不保证模型↔平台相邻）；
 /// 实现以「预设给候选列表 + `/models` 拉真实列表」为准。
@@ -148,11 +164,27 @@ const List<ProviderPreset> providerPresets = <ProviderPreset>[
     models: <String>[kDefaultModelName, kProModelName],
     defaultModel: kDefaultModelName,
     supportsThinking: true,
-    // 唯一声明 Files API / 联网搜索 / ASR 的平台（http-api.md §2 [确定]）。
+    // 声明 Files API / 联网搜索 / ASR 的平台（http-api.md §2 [确定]）。
     supportsSearch: true,
     supportsFiles: true,
     supportsAsr: true,
     supportsTts: true, // [推断] ASR 同源派生 TTS；仅 DeepSeek 声明
+  ),
+  // Kado（https://kado.so/docs/products/llm）：
+  // - 商业 Workspace Key 的每个请求都必须带稳定、非 PII 的 safety_identifier；
+  // - 思考用标准 OpenAI `reasoning_effort`，不能带 DeepSeek 的 `thinking` 字段；
+  // - 内置 web_search 自动执行，要关闭时发 `x-kado-web-search: off`；
+  // - 只支持 Chat Completions 的 image_url 内联 base64（png/jpeg），没有 Files API。
+  ProviderPreset(
+    id: presetKadoId,
+    name: 'Kado',
+    baseUrl: kKadoBaseUrl,
+    kind: ProviderKind.openai,
+    models: <String>[kKadoDefaultModel],
+    defaultModel: kKadoDefaultModel,
+    supportsThinking: true,
+    supportsSearch: true,
+    supportsImages: true,
   ),
   ProviderPreset(
     id: presetMoonshotId,
@@ -380,6 +412,7 @@ class AiProvider {
     this.supportsThinking = false,
     this.supportsSearch = false,
     this.supportsFiles = false,
+    this.supportsImages = false,
     this.supportsAsr = false,
     this.supportsTts = false,
   });
@@ -408,7 +441,12 @@ class AiProvider {
 
   final bool supportsThinking;
   final bool supportsSearch;
+
+  /// DeepSeek Files API（上传文件拿 `file_id`）。
   final bool supportsFiles;
+
+  /// OpenAI `image_url` 图片输入（本地图片内联为 base64 data URL）。
+  final bool supportsImages;
   final bool supportsAsr;
   final bool supportsTts;
 
@@ -449,6 +487,7 @@ class AiProvider {
     bool? supportsThinking,
     bool? supportsSearch,
     bool? supportsFiles,
+    bool? supportsImages,
     bool? supportsAsr,
     bool? supportsTts,
   }) {
@@ -464,6 +503,7 @@ class AiProvider {
       supportsThinking: supportsThinking ?? this.supportsThinking,
       supportsSearch: supportsSearch ?? this.supportsSearch,
       supportsFiles: supportsFiles ?? this.supportsFiles,
+      supportsImages: supportsImages ?? this.supportsImages,
       supportsAsr: supportsAsr ?? this.supportsAsr,
       supportsTts: supportsTts ?? this.supportsTts,
     );
@@ -481,6 +521,7 @@ class AiProvider {
         'supports_thinking': supportsThinking,
         'supports_search': supportsSearch,
         'supports_files': supportsFiles,
+        'supports_images': supportsImages,
         'supports_asr': supportsAsr,
         'supports_tts': supportsTts,
       };
@@ -514,6 +555,8 @@ class AiProvider {
           _bool(json, 'supports_search', 'supportsSearch') ?? preset?.supportsSearch ?? false,
       supportsFiles:
           _bool(json, 'supports_files', 'supportsFiles') ?? preset?.supportsFiles ?? false,
+      supportsImages:
+          _bool(json, 'supports_images', 'supportsImages') ?? preset?.supportsImages ?? false,
       supportsAsr: _bool(json, 'supports_asr', 'supportsAsr') ?? preset?.supportsAsr ?? false,
       supportsTts: _bool(json, 'supports_tts', 'supportsTts') ?? preset?.supportsTts ?? false,
     );
@@ -545,6 +588,7 @@ AiProvider providerFromPreset(
     supportsThinking: preset.supportsThinking,
     supportsSearch: preset.supportsSearch,
     supportsFiles: preset.supportsFiles,
+    supportsImages: preset.supportsImages,
     supportsAsr: preset.supportsAsr,
     supportsTts: preset.supportsTts,
   );
@@ -558,6 +602,27 @@ String newProviderId() => const Uuid().v4();
 /// 空配置下新建的平台实例（预设 fallback 到 DeepSeek 官方）。
 AiProvider newProvider({ProviderPreset? preset, String? apiKey, String? model}) =>
     providerFromPreset(preset ?? deepSeekPreset, apiKey: apiKey, model: model);
+
+/// 基址是否指向 Kado 官方网关。
+bool isKadoBaseUrl(String raw) {
+  final base = normalizeProviderBase(raw);
+  if (base.isEmpty) return false;
+  final uri = Uri.tryParse(base);
+  return uri != null && uri.host.toLowerCase() == 'api.kado.so';
+}
+
+/// 是否按 Kado 协议处理：选了内置 Kado 预设（含改过地址的代理），或自定义地址指向 Kado。
+bool isKadoProvider(AiProvider? provider) {
+  if (provider == null) return false;
+  return provider.presetId == presetKadoId ||
+      isKadoBaseUrl(provider.baseUrl);
+}
+
+/// 是否可在消息里带附件：Files API（`file_id`）或图片内联输入（`image_url`）。
+bool providerSupportsAttachments(AiProvider? provider) {
+  if (provider == null) return false;
+  return provider.supportsFiles || provider.supportsImages;
+}
 
 // ---------------------------------------------------------------------------
 // /models 返回的模型条目

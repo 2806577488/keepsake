@@ -12,6 +12,7 @@ library;
 
 import 'dart:async';
 import 'dart:convert';
+import 'dart:io';
 
 import 'package:http/http.dart' as http;
 
@@ -20,6 +21,7 @@ import '../search/web_search.dart';
 import '../usage/usage.dart';
 import 'chat_backend.dart';
 import 'model_list.dart' show fetchProviderModels, modelsUrlOf;
+import 'provider_models.dart' show isKadoProvider, kKadoMaxRequestBodyBytes;
 import 'sse.dart';
 
 /// OpenAI 兼容客户端。
@@ -74,7 +76,9 @@ class OpenAiClient extends HttpChatBackend {
   /// `reasoning_effort`、`stop`、`tools`、`stream_options.include_usage`。
   Map<String, Object?> buildRequestBody(ChatRequest request) {
     final body = _baseBody(request, _buildMessages(request));
-    if (request.search) {
+    // Kado 的 web_search 是服务端自动执行的；只有其它平台的旧路径才声明
+    // DeepSeek 专属服务端工具。
+    if (request.search && !_isKadoProvider) {
       // 非 DeepSeek 平台仍走服务端工具（老路径）。
       body['tools'] = _openAiTools();
     }
@@ -100,11 +104,23 @@ class OpenAiClient extends HttpChatBackend {
     if (maxTokens != null && maxTokens > 0) {
       body['max_tokens'] = maxTokens;
     }
-    ensureReasoning(
-      body,
-      enabled: request.thinking,
-      thinkingLevel: request.thinkingLevel,
-    );
+    if (_isKadoProvider) {
+      // Kado 文档：商业 Workspace API Key 的每个请求必须带稳定、非 PII 的
+      // safety_identifier；用本机平台实例的随机 id 加固定前缀，跨会话稳定。
+      body['safety_identifier'] = _kadoSafetyIdentifier;
+      // Kado 明确拒绝 DeepSeek 的 `thinking` 字段（unrecognized_request_argument），
+      // 思考开关改用标准 OpenAI `reasoning_effort`；关闭时不发任何思考字段。
+      if (request.thinking) {
+        final effort = thinkingEffortOf(request.thinkingLevel);
+        if (effort != null) body['reasoning_effort'] = effort;
+      }
+    } else {
+      ensureReasoning(
+        body,
+        enabled: request.thinking,
+        thinkingLevel: request.thinkingLevel,
+      );
+    }
     final stop = request.stop;
     if (stop != null && stop.isNotEmpty) {
       body['stop'] = stop;
@@ -122,6 +138,7 @@ class OpenAiClient extends HttpChatBackend {
     // v0.4.47：附件跟着**各自那条 user 消息**走，而不是只挂最后一条。
     // 只挂最后一条时，历史轮的图片下一轮就从请求里消失了（模型「不记得发过图」）。
     final attachedFileIds = <String>{};
+    final inlineImageIds = <String>{};
     int? lastUserIndex;
     final system = request.effectiveSystemPrompt;
     if (system.isNotEmpty) {
@@ -141,7 +158,9 @@ class OpenAiClient extends HttpChatBackend {
         message['reasoning_content'] = reasoning;
       }
       if (turn.isUser) {
-        final own = _fileBlocksOf(turn.attachments, attachedFileIds);
+        final own = _isKadoProvider
+            ? _kadoImageBlocksOf(turn.attachments, inlineImageIds)
+            : _fileBlocksOf(turn.attachments, attachedFileIds);
         if (own.isNotEmpty) {
           message['content'] = <Map<String, Object?>>[
             if (content.trim().isNotEmpty)
@@ -156,19 +175,24 @@ class OpenAiClient extends HttpChatBackend {
     // 兜底：request.attachments 没随历史轮带来（非 DB 路径）时，仍挂到最后一条 user。
     _appendFileBlocks(
       messages,
-      _fileBlocksOf(request.attachments, attachedFileIds),
+      _isKadoProvider
+          ? _kadoImageBlocksOf(request.attachments, inlineImageIds)
+          : _fileBlocksOf(request.attachments, attachedFileIds),
       lastUserIndex,
     );
     return messages;
   }
 
-  Map<String, String> _requestHeaders() {
+  Map<String, String> _requestHeaders({bool disableKadoWebSearch = false}) {
     final headers = <String, String>{
       'content-type': 'application/json',
       'accept': sseContentType,
     };
     final key = apiKey.trim();
     if (key.isNotEmpty) headers['authorization'] = 'Bearer $key';
+    if (_isKadoProvider && disableKadoWebSearch) {
+      headers['x-kado-web-search'] = 'off';
+    }
     return headers;
   }
 
@@ -216,6 +240,15 @@ class OpenAiClient extends HttpChatBackend {
 
   bool get _isDeepSeekProvider =>
       normalizedBase.toLowerCase().contains('api.deepseek.com');
+
+  bool get _isKadoProvider => isKadoProvider(provider);
+
+  /// 稳定、非 PII 的每用户标识（长度限制 4–128；本机平台 id 是随机 UUID）。
+  String get _kadoSafetyIdentifier {
+    final raw = provider.id.replaceAll(RegExp(r'[^A-Za-z0-9_-]'), '_');
+    final candidate = 'keepsake_${raw.isEmpty ? 'local_user' : raw}';
+    return candidate.length <= 128 ? candidate : candidate.substring(0, 128);
+  }
 
   /// 外部搜索服务的 Key：只有 DeepSeek 平台才复用平台 Key。
   String get _searchFallbackKey => _isDeepSeekProvider ? apiKey : '';
@@ -334,8 +367,9 @@ class OpenAiClient extends HttpChatBackend {
       body['tools'] = _clientTools(withReadUrl: withReadUrl);
     }
     final httpRequest = http.Request('POST', _parseChatUri())
-      ..headers.addAll(_requestHeaders())
-      ..body = jsonEncode(body);
+      // 客户端自己执行搜索工具时，Kado 不应再自动跑内置 web_search。
+      ..headers.addAll(_requestHeaders(disableKadoWebSearch: true))
+      ..body = _encodeRequestBody(body);
     final response = await sendStreamed(
       client,
       httpRequest,
@@ -684,9 +718,13 @@ class OpenAiClient extends HttpChatBackend {
     http.Client client,
   ) async {
     try {
-      final body = jsonEncode(buildRequestBody(request));
+      final body = _encodeRequestBody(buildRequestBody(request));
+      // 关闭搜索时明确关掉 Kado 的内置 web_search；开启时不发工具声明，
+      // 让 Kado 在服务端自动搜索。
       final httpRequest = http.Request('POST', _parseChatUri())
-        ..headers.addAll(_requestHeaders())
+        ..headers.addAll(
+          _requestHeaders(disableKadoWebSearch: !request.search),
+        )
         ..body = body;
 
       final response = await sendStreamed(
@@ -918,6 +956,20 @@ class OpenAiClient extends HttpChatBackend {
     }
   }
 
+  /// 序列化请求体；Kado 单请求上限 2 MiB，超限时在本地给出可操作提示。
+  String _encodeRequestBody(Map<String, Object?> body) {
+    final encoded = jsonEncode(body);
+    if (!_isKadoProvider) return encoded;
+    final bytes = utf8.encode(encoded).length;
+    if (bytes > kKadoMaxRequestBodyBytes) {
+      throw ApiError(
+        '请求内容 $bytes 字节，超过 Kado 的 2 MiB 上限；请压缩或减少图片后再试',
+        kind: ApiErrorKind.http,
+      );
+    }
+    return encoded;
+  }
+
   static String _contentPartText(Object? part) {
     if (part is String) return part;
     if (part is Map) {
@@ -1097,6 +1149,32 @@ class OpenAiClient extends HttpChatBackend {
     return blocks;
   }
 
+  /// Kado：本地图片 → OpenAI `image_url` 内联 base64 data URL。
+  ///
+  /// 只接受 PNG/JPEG（文档明确不支持远程 URL，也没有 Files API）；
+  /// 缺失本地文件或格式不支持的旧附件跳过，新附件在 controller 侧已校验。
+  static List<Map<String, Object?>> _kadoImageBlocksOf(
+    Iterable<Attachment> attachments,
+    Set<String> seen,
+  ) {
+    final blocks = <Map<String, Object?>>[];
+    for (final attachment in attachments) {
+      if (!seen.add(attachment.id)) continue;
+      final mime = kadoInlineImageMimeOf(attachment);
+      if (mime == null) continue;
+      final path = attachment.path.trim();
+      if (path.isEmpty) continue;
+      final file = File(path);
+      if (!file.existsSync()) continue;
+      final data = base64Encode(file.readAsBytesSync());
+      blocks.add(<String, Object?>{
+        'type': 'image_url',
+        'image_url': <String, Object?>{'url': 'data:$mime;base64,$data'},
+      });
+    }
+    return blocks;
+  }
+
   /// 把 `file` block 追加到最后一条 user 消息上（已有内容保持在前）。
   static void _appendFileBlocks(
     List<Map<String, Object?>> messages,
@@ -1147,4 +1225,3 @@ final class _RoundResult {
   bool get wantsTools =>
       finishReason == 'tool_calls' && toolCalls.isNotEmpty;
 }
-

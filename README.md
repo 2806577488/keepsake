@@ -2,7 +2,7 @@
 
 一个把 DeepSeek 网页对话「留」在本地的 Android 应用：导入导出、分支重生成、搜索、Markdown 与代码块、语音、角色卡。
 
-> 个人项目，MIT 许可。当前版本 **0.4.70**。
+> 个人项目，MIT 许可。当前版本 **0.4.71**。
 
 ## 功能
 
@@ -14,7 +14,20 @@
 - **角色卡**：按会话内容补建角色卡（按话题聚类，一个聚类一张卡），可中断、可续跑；设置页显示后台任务进度。
 - **文游（可选插件）**：角色扮演 / 剧情模式，默认关闭、数据独立（`wenyou/story.json`，只读大脑、不回写）；对话页输入栏「+」里可把**单个会话**切到「叙事态」，切回即恢复普通聊天。
 - **应用内更新**：检查更新 → 系统安装器安装，装完由 `MY_PACKAGE_REPLACED` 广播自动回到 App。
-- **多平台**：OpenAI 兼容协议与 Anthropic `/v1/messages` 协议，支持 DeepSeek 及其他兼容平台。
+- **多平台**：OpenAI 兼容协议与 Anthropic `/v1/messages` 协议，支持 DeepSeek 及其他兼容平台；内置 **Kado** 预设（流式、思考、内置联网、内联图片）。
+
+## Kado
+
+设置 → AI 平台 → 添加平台 → 预设选 **Kado**，填入 Kado Workspace Key（只存本机）。接口为 `https://api.kado.so/v1`，模型 `kado`。
+
+- **流式 / 用量**：Chat Completions SSE，`[DONE]`、正文、`reasoning_content` 与 usage 均按 Kado 实际返回解析。
+- **思考**：Kado 拒绝 DeepSeek 的 `thinking` 字段，因此发标准 `reasoning_effort`（低/中/高 → `low`/`high`/`max`），关闭时不发思考字段。
+- **联网**：开启聊天页「联网搜索」时使用 Kado 服务端自动 `web_search`（不声明 DeepSeek 工具）；关闭时发 `x-kado-web-search: off`。
+- **图片**：仅支持 PNG/JPEG，本地图片内联成 `image_url` 的 base64 data URL（没有 Files API，不能发文档/音频）。单个请求体上限 2 MiB，超限会在本机先提示；尽量使用较小的图片或在相册里裁剪。
+- **每用户标识**：每个请求自动带稳定的 `safety_identifier`（本机随机平台实例 id，带 `keepsake_` 前缀；非 PII、跨会话不变）。
+- **不支持**：余额查询、ASR/TTS、远程图片 URL；App 内未使用 Responses / Decisions / Conversions 接口（前两组由文档实测脚本直接验证，转化上报未做成功路径测试）。Kado 返回的结构化 `kado_offer` 不单独渲染，正文里的赞助披露原样显示。
+- **安全说明**：Kado 文档不建议把 `kado_live_...` Workspace Key 放进公开分发的客户端。本文的本地直连方式仅适合自用/测试；若要公开发布，请改用 Kado OAuth PKCE 或自建后端代理（本仓库暂未内置 OAuth）。
+- **文档功能实测**：`tool/kado_live_check.dart` 会真实调用平台（需要环境变量 `KADO_API_KEY`，密钥不入库）；最近一次结果与覆盖边界见 `docs/kado-support.md`。
 
 ## 构建
 
@@ -46,6 +59,7 @@ python tool/check_apk_abi.py build/app/outputs/flutter-apk/app-release.apk
 ## 隐私
 
 - API Key 只保存在本机设置（SharedPreferences），不会随代码或仓库提交。
+- Kado 的 Workspace Key 直连只适合自用（与现有本地保存 Key 的模式一致）；公开产品请改用 Kado OAuth PKCE 或代理，不要把共享 Key 打进分发包。
 - 导入的会话数据只写本地 SQLite，不上传。
 
 ## 设计

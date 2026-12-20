@@ -53,6 +53,23 @@ const String kToolReadUrl = 'deepseek_read_url';
 const String kToolSearch = 'TOOL_SEARCH';
 const String kToolSearchDescription = 'Search Web';
 
+/// Kado 的 image_url 只接受 png/jpeg 内联 base64（远程 URL 不支持）。
+const String kKadoImageOnlyMessage = 'Kado 当前只支持 PNG/JPEG 图片输入';
+
+/// 附件若是 Kado 可内联发送的图片，返回 data URL 的 MIME 类型；否则返回 null。
+String? kadoInlineImageMimeOf(Attachment attachment) {
+  final mime = attachment.mime.trim().toLowerCase();
+  if (mime == 'image/png') return 'image/png';
+  if (mime == 'image/jpeg' || mime == 'image/jpg' || mime == 'image/pjpeg') {
+    return 'image/jpeg';
+  }
+  if (mime.isNotEmpty && mime.startsWith('image/')) return null;
+  final extension = attachment.extension;
+  if (extension == 'png') return 'image/png';
+  if (extension == 'jpg' || extension == 'jpeg') return 'image/jpeg';
+  return null;
+}
+
 /// 错误分类，UI 可据此决定是否给「重试」按钮。
 enum ApiErrorKind {
   unknown,
