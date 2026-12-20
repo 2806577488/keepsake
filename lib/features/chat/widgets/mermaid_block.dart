@@ -541,24 +541,30 @@ class _MermaidBlockState extends State<MermaidBlock> {
   Widget _buildDiagram(BuildContext context, String svg) {
     final theme = Theme.of(context);
     final scheme = theme.colorScheme;
-    final s = KeepsakeSkinColors.of(context);
     return LayoutBuilder(
       builder: (BuildContext context, BoxConstraints constraints) {
         final viewBox = _parseViewBox(svg);
-        final size = _measure(constraints, viewBox);
+        // _measure 量的是 SVG 本身；外层卡片左右各 14 的内边距要吃回来，
+        // 否则 SVG 会被二次压缩、纵向留白。
+        final size = _measure(
+          constraints.deflate(const EdgeInsets.symmetric(horizontal: 14)),
+          viewBox,
+        );
         return Padding(
-          padding: const EdgeInsets.symmetric(vertical: 6),
+          padding: const EdgeInsets.symmetric(vertical: 8),
           child: GestureDetector(
             onTap: () => _openViewer(context, svg),
             child: Stack(
               children: <Widget>[
                 Container(
                   width: double.infinity,
-                  padding: const EdgeInsets.all(10),
+                  padding: const EdgeInsets.fromLTRB(14, 14, 14, 14),
                   decoration: BoxDecoration(
                     color: scheme.surfaceContainerLowest,
-                    borderRadius: s.rCard,
-                    border: Border.all(color: scheme.outlineVariant),
+                    borderRadius: BorderRadius.circular(18),
+                    border: Border.all(
+                      color: scheme.outlineVariant.withValues(alpha: 0.55),
+                    ),
                   ),
                   child: Center(
                     child: SvgPicture.string(
@@ -600,16 +606,9 @@ class _MermaidBlockState extends State<MermaidBlock> {
                         mainAxisSize: MainAxisSize.min,
                         children: <Widget>[
                           Icon(
-                            Icons.zoom_out_map,
+                            Icons.open_in_full,
                             size: 14,
                             color: scheme.onSurfaceVariant,
-                          ),
-                          const SizedBox(width: 4),
-                          Text(
-                            '放大',
-                            style: theme.textTheme.labelSmall?.copyWith(
-                              color: scheme.onSurfaceVariant,
-                            ),
                           ),
                         ],
                       ),
